@@ -124,6 +124,7 @@ const css = `
 #mmsg{left:50%;bottom:120px;transform:translateX(-50%);z-index:6;padding:10px 16px;font-size:14px;max-width:min(520px,90%)}
 #mattr{position:absolute;left:12px;bottom:4px;font-size:10.5px;color:rgba(20,28,32,.78);z-index:2;max-width:calc(100% - 24px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 3px rgba(255,255,255,.9)}
 #mattr:hover{white-space:normal}
+body.mapa nav button[aria-selected=true]:not(#t-mapa){background:none;border-color:var(--line);color:inherit;font-weight:400}
 body.mapa main.app,body.mapa #mtop{display:none!important}
 @media(max-width:900px){#mapa{height:calc(100dvh - var(--hh,120px));min-height:420px}body.mapa header p{display:none}#mlevel{bottom:22px;width:calc(100% - 24px);padding:8px 10px}#mlevel .seg button{font-size:13px;padding:0 2px}#mchip{right:auto;left:12px;top:68px}#mbasin{top:68px;left:12px;right:12px;width:auto;max-height:calc(100% - 300px)}#mlevel{max-height:62%}#mcard,#mroute{top:auto;bottom:0;left:0;width:100%;max-height:58%;border-radius:16px 16px 0 0;z-index:6}#mctrl{top:68px;bottom:auto}#mctrl .grp,#mtilt{display:none}#mlayers{right:66px;top:68px;bottom:auto}#mpad{bottom:150px}}
 `;
@@ -184,7 +185,7 @@ const html = `
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
-<div id="mattr">Imagem: Esri, Vantor (set/2025) · Mapa desenhado: © colaboradores do OpenStreetMap, Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Mapa desenhado: © colaboradores do OpenStreetMap, Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
 `;
 
 let built = false, active = false;
@@ -192,6 +193,32 @@ let R, scene, cam, META, DEM, GA, GB, Gthr, Grel, SEARCH = null, ROADS = null, L
 const tiles = new Map(), blocks = new Map();
 let farTex = null, level = 13, levelMode = '0', waterOn = true;
 const texLoader = new THREE.TextureLoader();
+// Imagem licenciada ao vivo (ArcGIS Location Platform) quando o site está hospedado e há chave em config.js
+const ESRI_KEY = (window.TAQ_CONFIG && window.TAQ_CONFIG.esriKey) || '';
+const LIVE_IMG = location.protocol.startsWith('http') && !/(claude|anthropic|claudeusercontent)/.test(location.hostname) && ESRI_KEY.length > 20;
+let liveBad = 0, liveOk = 0;
+const esriTile = (z, y, x) => `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?token=${encodeURIComponent(ESRI_KEY)}`;
+// Monta uma textura com blocos 256 px do nível z; (ox, oy) = deslocamento em px do nível z, sc = escala
+function liveCompose(z, tx0, ty0, nx, ny, W, H, ox, oy, sc, partial) {
+  return new Promise(res => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#5b6650'; g.fillRect(0, 0, W, H);
+    let left = nx * ny, bad = 0, tm = 0; const tex = new THREE.Texture(c); tex.flipY = false; tex.format = THREE.RGBFormat; tex.minFilter = THREE.LinearMipMapLinearFilter;
+    const done = () => { tex.needsUpdate = true; res({ tex, bad, n: nx * ny }); };
+    const tick = () => { if (partial && !tm) tm = setTimeout(() => { tm = 0; tex.needsUpdate = true; refreshTiles(); }, 400); };
+    for (let b = 0; b < ny; b++) for (let a = 0; a < nx; a++) {
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async';
+      im.onload = () => { g.drawImage(im, ((tx0 + a) * 256 - ox) * sc, ((ty0 + b) * 256 - oy) * sc, 256 * sc + .5, 256 * sc + .5); liveOk++; tick(); if (--left === 0) done(); };
+      im.onerror = () => { bad++; liveBad++; if (--left === 0) done(); };
+      im.src = esriTile(z, ty0 + b, tx0 + a);
+    }
+  });
+}
+function liveFar() {  // grade inteira (mesma área do mt_far) com blocos z15, escala 2/3
+  const ox = 23853472 / 8, oy = 39289424 / 8, Wz = 873 * 4, Hz = 1070 * 4, sc = 2 / 3;
+  const tx0 = Math.floor(ox / 256), ty0 = Math.floor(oy / 256), nx = Math.ceil((ox + Wz) / 256) - tx0, ny = Math.ceil((oy + Hz) / 256) - ty0;
+  const p = liveCompose(15, tx0, ty0, nx, ny, Math.round(Wz * sc), Math.round(Hz * sc), ox, oy, sc, true);
+  return Promise.race([p, new Promise(r => setTimeout(() => r(null), 9000))]).then(v => v || p);
+}
 
 function boot() {
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
@@ -200,13 +227,14 @@ function boot() {
   const btn = document.createElement('button'); btn.setAttribute('role', 'tab'); btn.id = 't-mapa'; btn.setAttribute('aria-selected', 'false'); btn.textContent = 'Mapa';
   const nav = document.querySelector('header nav'); nav.insertBefore(btn, nav.firstChild);
   btn.addEventListener('click', open);
-  ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id).addEventListener('click', close));
+  ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id).addEventListener('click', close, true));
   const hd = window.claude?.hot?.data; if (!hd || hd.mapa !== false) setTimeout(open, 30);
 }
 function setHH() { const h = document.querySelector('header').offsetHeight; document.documentElement.style.setProperty('--hh', h + 'px'); }
 function open() {
   document.body.classList.add('mapa'); $('mapa').hidden = false; setHH(); active = true;
   ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id).setAttribute('aria-selected', 'false')); $('t-mapa').setAttribute('aria-selected', 'true');
+  if (!open.obs) { open.obs = new MutationObserver(() => { if (active) ['t-prev', 't-sim', 't-metodo'].forEach(id => { const b = $(id); if (b && b.getAttribute('aria-selected') === 'true') b.setAttribute('aria-selected', 'false'); }); }); ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id) && open.obs.observe($(id), { attributes: true, attributeFilter: ['aria-selected'] })); }
   if (!built) { built = true; init().catch(e => { console.error(e); $('mlt').textContent = 'Não foi possível montar o mapa. Recarregue a página.'; }); }
   else { resize(); last = performance.now(); requestAnimationFrame(loop); }
   window.TAQ_MAPA_OPEN = true;
@@ -303,13 +331,13 @@ let wallMat, waterMat, treeMatC, treeMatT, CROWN, TRUNK;
 /* ---------- inicialização ---------- */
 async function init() {
   prog(.05, 'Relevo e imagem aérea…');
-  const [meta, imD, imA, imB, far] = await Promise.all([loadJSON('m_meta.json'), loadImg('m_dem.webp'), loadImg('city_a.webp'), loadImg('city_b.webp'), loadImg('mt_far.webp')]);
+  const [meta, imD, imA, imB, far] = await Promise.all([loadJSON('m_meta.json'), loadImg('m_dem.webp'), loadImg('city_a.webp'), loadImg('city_b.webp'), LIVE_IMG ? liveFar() : loadImg('mt_far.webp')]);
   META = meta; G = meta.grid; const N18 = 2 ** 18 * 256; X0m = (meta.lon0 + 180) / 360 * N18; Y0m = (1 - Math.asinh(Math.tan(meta.lat0 * Math.PI / 180)) / Math.PI) / 2 * N18;
   prog(.3, 'Preparando o terreno…');
   const n = G.W * G.H, d = px(imD), a = px(imA), b = px(imB);
   DEM = new Float32Array(n); Gthr = new Float32Array(n); Grel = new Float32Array(n);
   for (let i = 0; i < n; i++) { const j = i * 4; DEM[i] = (d[j] * 256 + d[j + 1]) / 50 - 20; const CE = (a[j] * 256 + a[j + 1]) / 50 - 20; Gthr[i] = (b[j] * 256 + b[j + 1]) / 50; Grel[i] = CE - (b[j + 2] - 128) / 20; }
-  LJ = meta.lj || null;
+  LJ = meta.lj || null; if (LIVE_IMG) $('mpow').textContent = 'Powered by Esri · ';
   if (meta.hi) { try { const ih = await loadImg('thr_hi.webp'), h = px(ih); HM = meta.hi; const m = HM.W * HM.H, A = new Float32Array(m); for (let i = 0; i < m; i++) A[i] = (h[i * 4] * 256 + h[i * 4 + 1]) / 50; HTHR = A; } catch (e) { HTHR = null; } }
   // renderizador
   const canvas = $('mgl');
@@ -319,7 +347,7 @@ async function init() {
   cam = new THREE.PerspectiveCamera(45, 1, 1, 60000);
   setupNav(canvas); applyView();
   scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x5a5040, .78)); const dl = new THREE.DirectionalLight(0xffffff, .75); dl.position.copy(SUN).multiplyScalar(1000); scene.add(dl);
-  farTex = mkTex(far);
+  if (LIVE_IMG) { farTex = far.tex; farTex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); if (far.bad > far.n / 2) setTimeout(() => { setBase('map'); msg('A imagem de satélite não respondeu (chave da Esri inválida ou limite do mês). Mostrando o mapa desenhado.'); }, 500); } else farTex = mkTex(far);
   wallMat = new THREE.ShaderMaterial({ vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
   waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
   treeMatC = new THREE.MeshLambertMaterial({ color: 0xffffff }); treeMatT = new THREE.MeshLambertMaterial({ color: 0x6b5440 }); CROWN = new THREE.IcosahedronGeometry(1, 0); TRUNK = new THREE.CylinderGeometry(.13, .2, 1, 5);
@@ -440,7 +468,7 @@ function buildTiles() {
     const u = { ...common(), tex: { value: farTex }, rect: { value: farRect(tx, tz) } };
     const m = new THREE.ShaderMaterial({ vertexShader: terrVS, fragmentShader: terrFS, uniforms: u });
     const mesh = new THREE.Mesh(g, m); scene.add(mesh);
-    const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3], water: null };
+    const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: LIVE_IMG || (i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3]), water: null };
     tiles.set(i + ',' + j, t); buildWater(t);
   }
 }
@@ -456,12 +484,16 @@ function buildWater(t) {
 const cache18 = new Map(), cache16 = new Map(); const MAX18 = LOW ? 5 : 12, MAX16 = LOW ? 4 : 9, D16 = LOW ? 3500 : 6500;
 function tex18(i, j) {
   const k = i + ',' + j; let e = cache18.get(k);
-  if (!e) { e = { tex: null, used: 0, loading: true }; cache18.set(k, e); loadImg(`mt18_${i}_${j}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; e.fail = true; }); }
+  if (!e) { e = { tex: null, used: 0, loading: true }; cache18.set(k, e);
+    if (LIVE_IMG) liveCompose(18, 93212 + i * 8, 153516 + j * 8, 8, 8, 2048, 2048, (93212 + i * 8) * 256, (153516 + j * 8) * 256, 1).then(r => { if (r.bad > 8) { e.loading = false; e.fail = true; r.tex.dispose(); return; } r.tex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); e.tex = r.tex; e.loading = false; refreshTiles(); });
+    else loadImg(`mt18_${i}_${j}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; e.fail = true; }); }
   e.used = performance.now(); return e.tex;
 }
 function tex16(bi, bj) {
   const k = bi + ',' + bj; let e = cache16.get(k);
-  if (e) e.used = performance.now(); if (!e) { e = { tex: null, loading: true, used: performance.now() }; cache16.set(k, e); loadImg(`mt16_${bi}_${bj}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; }); }
+  if (e) e.used = performance.now(); if (!e) { e = { tex: null, loading: true, used: performance.now() }; cache16.set(k, e);
+    if (LIVE_IMG) liveCompose(16, 23303 + 8 * bi, 38379 + 8 * bj, 8, 8, 2048, 2048, (23303 + 8 * bi) * 256, (38379 + 8 * bj) * 256, 1).then(r => { r.tex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); e.tex = r.tex; e.loading = false; refreshTiles(); });
+    else loadImg(`mt16_${bi}_${bj}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; }); }
   return e.tex;
 }
 let BASE = 'sat', farMapTex = null; const cacheM = new Map(), MAXM = LOW ? 10 : 28;
