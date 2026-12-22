@@ -151,6 +151,7 @@ const html = `
   <h4>Mostrar no mapa</h4>
   <label><input type="checkbox" id="ly-b" checked> Prédios 3D</label>
   <label><input type="checkbox" id="ly-t" checked> Árvores</label>
+  <label><input type="checkbox" id="ly-c" checked> Carros</label>
   <label><input type="checkbox" id="ly-w" checked> Água do rio</label>
   <label><input type="checkbox" id="ly-n" checked> Nomes de ruas</label>
   <label><input type="checkbox" id="ly-p" checked> Comércios e serviços</label>
@@ -273,47 +274,122 @@ let X0m = 0, Y0m = 0;
 
 /* ---------- shaders ---------- */
 const FOGF = `float fogF(float d){ return 1.0-exp(-fogD*fogD*d*d); }`;
+const LIGHT = `uniform sampler2D sMap; uniform mat4 sM; uniform float sOn; uniform vec2 sTex;
+float shadowAt(vec3 wp, vec3 n){ if(sOn<.5) return 1.; vec4 p=sM*vec4(wp+n*.3,1.); vec3 q=p.xyz/p.w; if(q.x<.001||q.x>.999||q.y<.001||q.y>.999||q.z>.999) return 1.;
+ vec2 o=1./sTex; float s=0.; float z=q.z-.00012;
+ for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ s+=step(z,texture2D(sMap,q.xy+vec2(float(i),float(j))*o*1.2).r); }
+ s/=9.; vec2 e=min(q.xy,1.-q.xy); return mix(1.,s,smoothstep(0.,.08,min(e.x,e.y))); }
+vec3 amb(vec3 n){ return mix(vec3(.47,.44,.40),vec3(.60,.67,.78),n.y*.5+.5); }
+const vec3 SUNC=vec3(1.04,.97,.86);
+vec3 grade(vec3 c){ c=max(c,0.); float l=dot(c,vec3(.299,.587,.114)); c=mix(vec3(l),c,1.14); c=(c-.5)*1.07+.5; c=c*1.06+.01; return clamp(c,0.,1.); }`;
+const SU = { sMap: { value: null }, sM: { value: new THREE.Matrix4() }, sOn: { value: 0 }, sTex: { value: new THREE.Vector2(1, 1) } };
+
 const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW;
 void main(){ vUv=rect.xy+loc*rect.zw; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF}
+const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT}
 float th(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float tn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(th(i),th(i+vec2(1,0)),f.x),mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x),f.y);}
-void main(){ vec3 c=texture2D(tex,vUv).rgb; c=pow(c,vec3(.88))*1.04; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } float d=dot(normalize(vN),sun); c*=.9+.22*d; c*=1.-.22*wet; gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
+void main(){ vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9; vec3 bl=(texture2D(tex,vUv+vec2(du.x,0.)).rgb+texture2D(tex,vUv-vec2(du.x,0.)).rgb+texture2D(tex,vUv+vec2(0.,du.y)).rgb+texture2D(tex,vUv-vec2(0.,du.y)).rgb)*.25; c=clamp(c+(c-bl)*.55,0.,1.); c=pow(c,vec3(.9))*1.03; c=.05+c*.95; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
 const roofVS = `attribute float aP; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW;
 void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec2 l=(w.xz-org)/T; vUv=rect.xy+l*rect.zw; vN=normal; vP=aP; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const roofFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF}
+const roofFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF} ${LIGHT}
 float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-void main(){ vec3 c=texture2D(tex,clamp(vUv,0.001,.999)).rgb; c=pow(c,vec3(.95))*1.08;
+void main(){ vec3 c=texture2D(tex,clamp(vUv,0.001,.999)).rgb; c=pow(c,vec3(.92))*1.06; c=.06+c*.94;
  if(vP>.5){ float n=h(floor(vW.xz*1.3))*.06; vec3 con=vec3(.6,.6,.57)+n; c=mix(con,c,.12); }
- vec3 nn=normalize(vN); float d=max(dot(nn,sun),0.); float flat_=step(.97,nn.y); c*= flat_>.5? (.92+.12*d) : (.62+.55*d); c*=1.-.25*wet;
+ vec3 nn=normalize(vN); float d=max(dot(nn,sun),0.); float flat_=step(.97,nn.y); float sw_=shadowAt(vW,nn); c*= flat_>.5? (.86+.14*d)*mix(.66,1.,sw_) : (.5*amb(nn).g*1.6+.62*d*sw_); c*=1.-.25*wet; c=grade(c);
  gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
 const wallVS = `attribute vec4 aW; attribute vec2 aB; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp;
 void main(){ vW4=aW; vB=aB; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vWp=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const wallFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform float plain; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF}
-vec3 pal(float i){ if(i<.5)return vec3(.93,.91,.87); if(i<1.5)return vec3(.91,.86,.75); if(i<2.5)return vec3(.80,.80,.78); if(i<3.5)return vec3(.85,.78,.64);
- if(i<4.5)return vec3(.92,.85,.58); if(i<5.5)return vec3(.80,.53,.38); if(i<6.5)return vec3(.88,.66,.55); if(i<7.5)return vec3(.67,.77,.83);
- if(i<8.5)return vec3(.63,.65,.66); if(i<9.5)return vec3(.73,.71,.67); if(i<10.5)return vec3(.73,.82,.71); return vec3(.65,.38,.29); }
+const wallFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform float plain; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF} ${LIGHT}
 float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-void main(){ float u=vW4.x, v=vW4.y, ci=floor(vW4.z+.5), fl=max(floor(vW4.w+.5),1.), H=vB.x, kb=floor(vB.y+.5), kind=mod(kb,2.), sty=floor(kb/2.+.01); vec3 base=pal(ci);
- float fh=clamp(H/fl,2.6,4.2); float fv=fract(v/fh); float fi=floor(v/fh);
- bool tall=kind>.5; float sx= tall?(sty>2.5?1.6:2.7):3.4; float cu=floor(u/sx); float fu=fract(u/sx);
- vec3 c=base*(.95+.08*h(vec2(floor(u*.5),floor(v*.5)))); float glass=0.;
- bool roofband= v>H-.45; float rnd=h(vec2(cu,fi)+ci*7.); float far_=smoothstep(380.,1500.,vD);
- vec3 nn=normalize(vN); vec3 vd=normalize(cam-vWp); float fr=pow(1.-max(dot(nn,vd),0.),3.);
- vec3 sky=mix(vec3(.55,.66,.75),vec3(.86,.92,.97),fr); vec3 gl=mix(vec3(.16,.2,.24),sky,.3+.55*fr);
- if(!roofband && v>.35){
-  if(!tall){ bool w=fv>.33&&fv<.84&&fu>.22&&fu<.78&&rnd>.3; if(w) glass=1.; if(fi<.5&&rnd>.86&&fv<.84&&fu>.32&&fu<.68){ c=vec3(.36,.27,.2); glass=0.; } }
-  else if(fi<.5){ if(fv>.06&&fv<.8&&fu>.04&&fu<.96) glass=1.; }
-  else if(sty<.5){ if(fv>.32&&fv<.86&&fu>.2&&fu<.8) glass=1.; if(fv<.06) c*=.85; }
-  else if(sty<1.5){ if(fv>.36&&fv<.84&&(fract(u/1.5)>.06||vD>160.)) glass=1.; }
-  else if(sty<2.5){ if(fv<.16){ c=vec3(.93,.92,.89); } else if(fv<.24){ c=vec3(.55,.57,.58); } else if(fu>.08&&fu<.92) { glass=1.; gl*=.78; } }
-  else { glass=1.; gl=mix(vec3(.22,.33,.36),sky,.25+.6*fr); if(vD<220.&&(fract(u/1.6)<.05||fv<.05)) { glass=0.; c=vec3(.55,.57,.6); } }
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+vec3 pal(float i){
+ if(i<.5)return vec3(.94,.93,.90); if(i<1.5)return vec3(.91,.87,.78); if(i<2.5)return vec3(.84,.84,.82); if(i<3.5)return vec3(.88,.80,.67);
+ if(i<4.5)return vec3(.93,.86,.63); if(i<5.5)return vec3(.70,.41,.30); if(i<6.5)return vec3(.90,.73,.63); if(i<7.5)return vec3(.80,.84,.86);
+ if(i<8.5)return vec3(.63,.64,.64); if(i<9.5)return vec3(.79,.75,.69); if(i<10.5)return vec3(.81,.86,.77); return vec3(.62,.37,.28); }
+vec3 signc(float r){ if(r<.18)return vec3(.80,.12,.12); if(r<.32)return vec3(.95,.78,.15); if(r<.46)return vec3(.12,.32,.68); if(r<.58)return vec3(.12,.52,.30);
+ if(r<.70)return vec3(.95,.95,.93); if(r<.80)return vec3(.92,.45,.12); if(r<.90)return vec3(.15,.15,.17); return vec3(.55,.15,.45); }
+float bx(vec2 p,vec2 a,vec2 b,float w){ vec2 s=smoothstep(a-w,a+w,p)-smoothstep(b-w,b+w,p); return s.x*s.y; }
+void main(){
+ float u=vW4.x, v=vW4.y, ci=floor(vW4.z+.5), fl=max(floor(vW4.w+.5),1.), H=vB.x, kb=floor(vB.y+.5), kind=mod(kb,2.), sty=floor(kb/2.+.01);
+ vec3 base=pal(ci); vec3 nn=normalize(vN); vec3 vd=normalize(cam-vWp);
+ float fw=max(max(fwidth(u),fwidth(v)),1e-4); float aa=fw*.9; float lod=smoothstep(.2,.85,fw);
+ vec3 rf=reflect(-vd,nn); float fr=pow(1.-max(dot(nn,vd),0.),4.);
+ vec3 sky=mix(vec3(.60,.69,.76),vec3(.86,.91,.96),clamp(rf.y*1.6,0.,1.)); sky=mix(vec3(.36,.38,.37),sky,smoothstep(-.06,.10,rf.y));
+ float n1=vn(vec2(u,v)*1.9), n2=vn(vec2(u*.21,v*.33)), n3=vn(vec2(u*7.,v*7.));
+ vec3 wall=base*(.92+.05*n1+.08*n2+.03*n3);
+ vec3 c=wall; float wr=.16; vec3 gavg=mix(vec3(.34,.38,.42),sky,.4);
+ bool tall=kind>.5; bool special=v>90.; // casa de máquinas e oitões
+ float d=max(dot(nn,sun),0.); float occ=1.;
+ if(!special && plain<.5){
+  float g0= tall? 4.3 : 0.;
+  bool ground= tall && v<g0;
+  float fh= tall? clamp((H-g0-.6)/max(fl-1.,1.),2.75,3.4) : clamp(H/fl,2.7,3.5);
+  float vv= tall? v-g0 : v; float fi=floor(vv/fh); float fv=fract(vv/fh)*fh;
+  float roofband=smoothstep(H-.75-aa,H-.75+aa,v);
+  if(ground){
+   // térreo comercial: lojas de ~6 m, pilares, vitrines, letreiros, portas de enrolar
+   float uw=6.; float uid=floor(u/uw), lu=fract(u/uw)*uw; float t=h(vec2(uid,ci*3.1+sty));
+   vec3 pil=base*.86*(.95+.05*n3); c=pil;
+   float inU=bx(vec2(lu,v),vec2(.35,.45),vec2(uw-.35,3.05),aa);
+   if(t<.16){ // porta de enrolar fechada
+    float rib=.5+.5*sin(v*55.); vec3 st=vec3(.58,.6,.6)*(.9+.08*rib*(1.-lod)); c=mix(c,st,inU);
+   } else if(t<.26){ // entrada do prédio: porta de vidro escura e marquise
+    vec3 gd=mix(vec3(.10,.11,.12),sky,.25+.5*fr); c=mix(c,gd,inU);
+    float mq=bx(vec2(lu,v),vec2(.1,3.1),vec2(uw-.1,3.35),aa); c=mix(c,vec3(.80,.80,.78),mq);
+   } else { // loja com vitrine iluminada
+    float shelf=step(.5,fract(v*2.2))*.12+vn(vec2(lu*3.,v*4.))*.12;
+    vec3 inside=vec3(.78,.72,.62)*(.55+shelf); vec3 vit=mix(inside,sky,.18+.55*fr);
+    float mull=1.-bx(vec2(fract(lu/2.)*2.,v),vec2(.04,0.),vec2(1.96,9.),aa); vec3 frm=t>.6?vec3(.18,.18,.19):vec3(.75,.76,.76);
+    c=mix(c,mix(vit,frm,mull*(1.-lod)),inU);
+    float sg=bx(vec2(lu,v),vec2(.3,3.2),vec2(uw-.3,4.0),aa); vec3 scol=signc(h(vec2(uid,ci+7.)));
+    float letters=step(.55,vn(vec2(lu*2.6,v*6.)))*bx(vec2(lu,v),vec2(1.,3.38),vec2(uw-1.,3.82),aa);
+    vec3 sgl=mix(scol,dot(scol,vec3(.33))>.5?vec3(.12):vec3(.97),letters*(1.-lod));
+    c=mix(c,sgl,sg*step(.35,t));
+    if(t>.82){ float aw=bx(vec2(lu,v),vec2(.2,2.75),vec2(uw-.2,3.2),aa); vec3 ac=signc(h(vec2(uid,9.)))*(.8+.2*step(.5,fract(lu*1.4))); c=mix(c,ac,aw); occ*=1.-.25*bx(vec2(lu,v),vec2(.2,2.2),vec2(uw-.2,2.75),.3); }
+   }
+   c=mix(c,vec3(.30,.30,.31),bx(vec2(lu,v),vec2(-1.,-3.),vec2(99.,.38),aa)); // rodapé de granito
+   wr=.45; gavg=mix(vec3(.55,.5,.44),sky,.3);
+  } else if(roofband<.99){
+   float sx, wx0, wx1, wy0, wy1; float bal=0.;
+   if(!tall){ sx=3.3; wx0=.95; wx1=2.35; wy0=1.0; wy1=2.15; }
+   else if(sty<.5){ sx=3.0; wx0=.45; wx1=2.55; wy0=.9; wy1=2.35; bal=step(.55,h(vec2(floor(u/sx),ci))); }
+   else if(sty<1.5){ sx=1.5; wx0=.08; wx1=1.42; wy0=1.0; wy1=2.3; }
+   else if(sty<2.5){ sx=3.2; wx0=.25; wx1=2.95; wy0=.25; wy1=2.4; bal=1.; }
+   else { sx=1.5; wx0=.04; wx1=1.46; wy0=.04; wy1=fh-.04; }
+   float cu=floor(u/sx), bu=fract(u/sx)*sx; float r=h(vec2(cu,fi)+ci*7.13);
+   bool door=!tall && fi<.5 && h(vec2(cu,ci+2.))>.72;
+   vec2 a=vec2(wx0,wy0), b=vec2(wx1,wy1); if(door){ a=vec2(1.2,0.); b=vec2(2.1,2.15); }
+   bool skip=!tall && r<.22 && !door;
+   float win=skip?0.:bx(vec2(bu,fv),a,b,aa);
+   float frame=win-bx(vec2(bu,fv),a+.06,b-.06,aa);
+   float mull=sty>2.5?0.:bx(vec2(bu,fv),vec2((a.x+b.x)*.5-.03,a.y),vec2((a.x+b.x)*.5+.03,b.y),aa);
+   vec3 inside=mix(vec3(.10,.11,.13),vec3(.20,.17,.14),h(vec2(cu*3.,fi)));
+   if(r>.62&&r<.86&&!door){ float cur=smoothstep(b.y-.9,b.y-.6,fv); inside=mix(inside,vec3(.80,.76,.68),.75*cur); } // cortina
+   if(door) inside=vec3(.35,.24,.16)*(.85+.15*vn(vec2(bu*9.,fv*.5)));
+   vec3 gl=door?inside:mix(inside,sky,.22+.62*fr); if(sty>2.5) gl=mix(vec3(.14,.24,.27),sky,.3+.55*fr);
+   vec3 frc=(h(vec2(ci,fl))>.5)?vec3(.86,.86,.85):vec3(.22,.22,.23);
+   c=mix(c,gl,win); c=mix(c,frc,clamp(frame+mull,0.,1.)*(1.-lod));
+   if(!door&&!skip&&sty<2.5){ float sill=bx(vec2(bu,fv),vec2(a.x-.08,a.y-.09),vec2(b.x+.08,a.y),aa); c=mix(c,base*1.08+.04,sill); occ*=1.-.18*bx(vec2(bu,fv),vec2(a.x-.08,a.y-.25),vec2(b.x+.08,a.y-.09),.08); }
+   // sujeira escorrida abaixo das janelas
+   if(!skip) c*=1.-.07*bx(vec2(bu,fv),vec2(a.x,a.y-1.2),vec2(b.x,a.y-.09),.3)*vn(vec2(u*6.,v*.6));
+   if(tall&&(sty>.5&&sty<1.5||sty>2.5)){ float sl=bx(vec2(bu,fv),vec2(-1.,-.01),vec2(9.,.32),aa); c=mix(c,sty>2.5?vec3(.55,.58,.6):base*.9,sl); }
+   if(bal>.5){ // varanda: laje, guarda-corpo e sombra
+    float slab=bx(vec2(bu,fv),vec2(-.01,-.02),vec2(sx+.01,.2),aa); float rail=bx(vec2(bu,fv),vec2(.05,.2),vec2(sx-.05,1.12),aa);
+    vec3 rg=mix(vec3(.30,.38,.40),sky,.4+.4*fr); float bars=step(.5,fract(bu*7.));
+    vec3 rc=(h(vec2(ci,3.))>.5)?rg:mix(vec3(.2),c,.35+.4*bars*(1.-lod));
+    c=mix(c,rc,rail*.85); c=mix(c,vec3(.86,.86,.84),slab); occ*=1.-.28*smoothstep(fh-.45,fh,fv);
+   }
+   wr= tall? (sty>2.5?.85:.3) : .16;
+  }
+  // platibanda
+  c=mix(c,base*1.04,roofband); c=mix(c,vec3(.55,.55,.54),smoothstep(H-.1-aa,H-.1+aa,v));
+  // pé da parede mais escuro (respingo)
+  occ*=mix(.72,1.,smoothstep(0.,1.1,v))*(1.-.12*(1.-smoothstep(0.,.25,v)));
+  vec3 avgc=mix(wall,gavg,wr); c=mix(c,avgc,lod);
  }
- if(roofband) c=base*1.05;
- if(plain>.5){ c=vec3(.89,.875,.85)*(.97+.05*h(vec2(ci,fl))); glass=0.; }
- if(glass>.5){ if(rnd>.94) gl=vec3(.6,.56,.48); c=mix(gl,base*.82,far_); }
- float d=max(dot(nn,sun),0.); float sh=.6+.48*d; float ao=mix(.6,1.,smoothstep(0.,2.8,v));
- c*=(glass>.5? mix(.88+.18*d,sh,far_) : sh)*ao; c*=1.-.2*wet;
- gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
+ if(plain>.5){ c=vec3(.89,.875,.85)*(.97+.05*h(vec2(ci,fl))); }
+ float swl=shadowAt(vWp,nn); vec3 lit=amb(nn)*1.08+SUNC*(.58*d*swl); c*=lit*occ; c*=1.-.22*wet;
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
 const waterVS = `attribute float aE; attribute float aT; attribute float aR; uniform float level; varying float vDep; varying float vK; varying vec3 vW; varying float vD;
 void main(){ float dep=level-aR; vK=(level>=aT && dep>0.)?1.:0.; float y=vK>.5? aE+dep : aE-3.; vDep=dep; vec3 p=position; p.y=y+.15; vec4 w=modelMatrix*vec4(p,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
 const waterFS = `uniform float time; uniform vec3 sun; uniform vec3 cam; uniform vec3 fogC; uniform float fogD; varying float vDep; varying float vK; varying vec3 vW; varying float vD; ${FOGF}
@@ -343,14 +419,14 @@ async function init() {
   const canvas = $('mgl');
   R = new THREE.WebGLRenderer({ canvas, antialias: !LOW, alpha: true, powerPreference: 'high-performance' });
   R.setPixelRatio(Math.min(LOW ? 1.5 : 2, devicePixelRatio || 1)); R.setClearColor(0x000000, 0);
-  scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(FOGC, FOGD);
+  scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(FOGC, FOGD); initShadow(); initSky();
   cam = new THREE.PerspectiveCamera(45, 1, 1, 60000);
   setupNav(canvas); applyView();
   scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x5a5040, .78)); const dl = new THREE.DirectionalLight(0xffffff, .75); dl.position.copy(SUN).multiplyScalar(1000); scene.add(dl);
   if (LIVE_IMG) { farTex = far.tex; farTex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); if (far.bad > far.n / 2) setTimeout(() => { setBase('map'); msg('A imagem de satélite não respondeu (chave da Esri inválida ou limite do mês). Mostrando o mapa desenhado.'); }, 500); } else farTex = mkTex(far);
-  wallMat = new THREE.ShaderMaterial({ vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
+  wallMat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), ...SU, cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
   waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
-  treeMatC = new THREE.MeshLambertMaterial({ color: 0xffffff }); treeMatT = new THREE.MeshLambertMaterial({ color: 0x6b5440 }); CROWN = new THREE.IcosahedronGeometry(1, 0); TRUNK = new THREE.CylinderGeometry(.13, .2, 1, 5);
+  treeMatC = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 0 } } }); treeMatT = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 1 } } }); CROWN = crownGeo(); TRUNK = new THREE.CylinderGeometry(.11, .2, 1, 6);
   buildTiles();
   prog(.55, 'Prédios e árvores do centro…');
   window.addEventListener('resize', () => { if (active) { setHH(); resize(); } });
@@ -466,7 +542,7 @@ function buildTiles() {
     const idx = []; for (let b = 0; b < NV - 1; b++) for (let a = 0; a < NV - 1; a++) { const p = b * NV + a; idx.push(p, p + NV, p + 1, p + 1, p + NV, p + NV + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('loc', new THREE.BufferAttribute(loc, 2)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
     const u = { ...common(), tex: { value: farTex }, rect: { value: farRect(tx, tz) } };
-    const m = new THREE.ShaderMaterial({ vertexShader: terrVS, fragmentShader: terrFS, uniforms: u });
+    const m = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: terrVS, fragmentShader: terrFS, uniforms: { ...u, ...SU } });
     const mesh = new THREE.Mesh(g, m); scene.add(mesh);
     const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: LIVE_IMG || (i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3]), water: null };
     tiles.set(i + ',' + j, t); buildWater(t);
@@ -535,54 +611,244 @@ function updateLOD(force) {
 
 
 /* ---------- ruas: asfalto, faixas e meio-fio vistos de perto (sobre a foto aérea real) ---------- */
-const roadVS = `attribute vec4 aR; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec4 vR; varying float vD; varying vec3 vW;
-void main(){ vR=aR; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const roadFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vD; varying vec3 vW; ${FOGF}
-float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
+const roadVS = `attribute vec4 aR; attribute float aL; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW;
+void main(){ vR=aR; vL=aL; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const ROADN = `float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
+float ln(float x,float c,float w,float a){ return 1.-smoothstep(w*.5-a,w*.5+a,abs(x-c)); }`;
+// pista: asfalto, faixas pintadas (sem serrilhado), sarjeta e faixas de pedestres nas esquinas
+const roadFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; ${FOGF} ${ROADN} ${LIGHT}
 void main(){ float fade=smoothstep(1300.,450.,vD); if(fade<.01) discard;
- float kind=vR.z, halfW=vR.w>0.?abs(vR.w):3.; float ac=vR.x*halfW, al=vR.y; float len=1e5;
+ float kind=floor(vR.z+.5), halfW=vR.w>0.?abs(vR.w):3.; float ac=vR.x*halfW, al=vR.y; float A=max(fwidth(ac),.003)*.8, B=max(fwidth(al),.003)*.8;
  vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb; float g=dot(img,vec3(.3,.59,.11));
- vec3 asf=vec3(.25,.255,.26)*(.88+.24*nz(mod(vW.xz,500.)*3.))*(1.-.35*wet);
- vec3 c=mix(mix(img,vec3(g),.45)*.85,asf,kind>=30.?.55:.3);
- float mk=0.; vec3 mc=vec3(.95);
- float near=smoothstep(420.,120.,vD);
- if(near>0.){
-  if(kind>=40.){ float d1=abs(abs(ac)-.16); if(d1<.07){ mk=1.; mc=vec3(.95,.78,.18);} if(kind>=45.&&abs(abs(ac)-(halfW-.45))<.08) mk=1.; }
-  else if(kind>=30.&&halfW>=3.4){ if(abs(ac)<.07&&fract(al/7.)<.45) mk=1.; }
-  if(abs(ac)>halfW-.2) { c=mix(c,vec3(.62,.61,.58),.8); }
- }
- c=mix(c,mc,mk*near*.9);
- gl_FragColor=vec4(mix(c,fogC,fogF(vD)),fade*(abs(ac)>halfW-.05?.0:1.)); }`;
+ float near=smoothstep(520.,90.,vD); float det=1.-smoothstep(.04,.25,A);
+ vec2 p=vW.xz; float ag=nz(p*14.)*.5+nz(p*41.)*.5; float big=nz(p*.12); float patch_=step(.83,nz(floor(p/3.)*.71+vec2(kind)));
+ vec3 asf=vec3(.255,.258,.262)*(.86+.2*big)*(1.+(ag-.5)*.22*det); asf*=1.-.12*patch_;
+ float lane=halfW>4.2?halfW*.5:halfW*.5; float trk=ln(abs(ac),lane-.85,.5,.25)+ln(abs(ac),lane+.85,.5,.25); asf*=1.-.07*trk*near; asf*=1.+.06*ln(abs(ac),lane,.9,.3)*near;
+ asf*=1.-.32*wet; 
+ vec3 c=mix(mix(img,vec3(g),.45)*.85, asf, mix(kind>=30.?.55:.32, .93, near));
+ float gut=smoothstep(halfW-.55,halfW-.2,abs(ac)); c=mix(c,c*.78+vec3(.04),gut*near);
+ float mk=0.; vec3 mc=vec3(.93,.93,.9); float wear=.72+.28*nz(p*3.);
+ if(kind>=40.){ float y=max(ln(ac,.16,.12,A),ln(ac,-.16,.12,A)); if(y>0.){ mk=y; mc=vec3(.93,.74,.16); } if(kind>=45.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
+ else if(kind>=30.&&halfW>=3.4){ mk=ln(ac,0.,.12,A)*(1.-smoothstep(.45-B*.1,.45+B*.1,fract(al/7.))); }
+ if(kind>=30.&&kind<70.&&vL>30.){ float e=min(al,vL-al); float zb=step(2.5,e)*step(e,6.)*step(abs(ac),halfW-.5); float st=1.-smoothstep(.45-A,.45+A,abs(fract(ac/1.0)-.5)*2.); if(zb>.5){ mk=max(mk,st); mc=vec3(.94,.94,.92); } }
+ c=mix(c,mc,mk*wear*near*mix(.55,.92,det)); c*=mix(.56,1.08,shadowAt(vW,vec3(0,1,0)));
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),fade*(1.-smoothstep(halfW-.02,halfW+.04,abs(ac)))); }`;
+// calçada: piso intertravado/ladrilho, meio-fio claro e sombra junto à pista
+const walkFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; ${FOGF} ${ROADN} ${LIGHT}
+void main(){ float fade=smoothstep(900.,300.,vD); if(fade<.01) discard;
+ float x=vR.x, al=vR.y, sw=vR.w; float A=max(fwidth(x),.003)*.8; float near=smoothstep(380.,60.,vD); float det=1.-smoothstep(.03,.18,A);
+ vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb;
+ float typ=hh(vec2(floor(vL*.13+.5),floor(vR.z+.5)));
+ vec3 pc; vec2 q=vec2(al,x);
+ if(typ<.55){ vec2 b=q/vec2(.2,.1); b.x+=step(1.,mod(floor(b.y),2.))*.5; vec2 f=abs(fract(b)-.5); float j=smoothstep(.40,.47,max(f.x*1.,f.y*1.)); vec3 k=mix(vec3(.60,.58,.55),vec3(.55,.50,.46),hh(floor(b))); pc=mix(k*(.92+.1*nz(q*9.)),vec3(.36,.35,.33),j*det*.7); }
+ else { vec2 f=abs(fract(q)-.5); float j=smoothstep(.47,.495,max(f.x,f.y)); pc=mix(vec3(.70,.69,.66)*(.9+.12*nz(q*5.)+.05*hh(floor(q))),vec3(.42,.41,.39),j*det*.8); }
+ pc*=.93+.1*nz(q*.6);
+ float curb=1.-smoothstep(.16-A,.16+A,x); pc=mix(pc,vec3(.78,.77,.74)*(.95+.06*nz(q*12.)),curb); pc*=1.-.25*(1.-smoothstep(.16,.32,x))*(1.-curb);
+ pc*=1.-.3*wet;
+ vec3 c=mix(img,pc,mix(.25,.92,near)); c*=mix(.56,1.08,shadowAt(vW,vec3(0,1,0)));
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),fade*(1.-smoothstep(sw-.25,sw,x))); }`;
 let roadsReq = false; const roadTiles = new Map(); let roadMat0 = null;
 const RW = sp => sp >= 70 ? 6.5 : sp >= 55 ? 5.5 : sp >= 45 ? 5 : sp >= 40 ? 4.5 : sp >= 30 ? 3.6 : sp >= 25 ? 3 : sp >= 15 ? 2.4 : 0;
 function tY(x, z) { // altura igual à da malha do terreno (que é mais grossa que o relevo)
   const T = META.tile, NV = LOW ? 17 : 33, st = T / (NV - 1); const i = Math.floor((x - META.mx) / T), j = Math.floor((z - META.mz) / T); const tx = META.mx + i * T, tz = META.mz + j * T;
   const u = (x - tx) / st, v = (z - tz) / st, a = Math.floor(u), b = Math.floor(v), fu = u - a, fv = v - b; const X = c => tx + c * st, Z = c => tz + c * st;
-  const h00 = hAt(X(a), Z(b)), h10 = hAt(X(a + 1), Z(b)), h01 = hAt(X(a), Z(b + 1)), h11 = hAt(X(a + 1), Z(b + 1)); return (h00 * (1 - fu) + h10 * fu) * (1 - fv) + (h01 * (1 - fu) + h11 * fu) * fv;
+  const h00 = hAt(X(a), Z(b)), h10 = hAt(X(a + 1), Z(b)), h01 = hAt(X(a), Z(b + 1)), h11 = hAt(X(a + 1), Z(b + 1)); // mesma triangulação da malha
+  return fu + fv <= 1 ? h00 + fu * (h10 - h00) + fv * (h01 - h00) : h11 + (1 - fu) * (h01 - h11) + (1 - fv) * (h10 - h11);
 }
 let roadQueue = [], roadBusy = false;
 function roadsNear() {
   if (!ROADS) { if (!roadsReq) { roadsReq = true; loadRoads().then(() => { dirty = true; }).catch(() => { }); } return; }
-  if (!ROADS._byTile) { const m = new Map(), T = META.tile; ROADS.edges.forEach((e, ei) => { if (RW(e[3]) <= 0) return; const g = e[6], k = Math.floor((g[0] - META.mx) / T) + ',' + Math.floor((g[1] - META.mz) / T); let a = m.get(k); if (!a) { a = []; m.set(k, a); } a.push(ei); }); ROADS._byTile = m; }
+  if (!ROADS._byTile) { const m = new Map(), T = META.tile; ROADS.edges.forEach((e, ei) => { if (RW(e[3]) <= 0) return; const g = e[6], ks = new Set(); for (let i = 0; i < g.length; i += 2) { ks.add(Math.floor((g[i] - META.mx) / T) + ',' + Math.floor((g[i + 1] - META.mz) / T)); if (i + 2 < g.length) ks.add(Math.floor(((g[i] + g[i + 2]) / 2 - META.mx) / T) + ',' + Math.floor(((g[i + 1] + g[i + 3]) / 2 - META.mz) / T)); } for (const k of ks) { let a = m.get(k); if (!a) { a = []; m.set(k, a); } a.push(ei); } }); ROADS._byTile = m; }
   for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = BASE === 'sat' && t.vis && t.d < (LOW ? 700 : 1300) && V.dist < 1800; const r = roadTiles.get(k);
     if (want && !r) { roadTiles.set(k, { mesh: null }); roadQueue.push(t); } else if (r && r.mesh) r.mesh.visible = BASE === 'sat' && (want || (t.d < 1600 && t.vis)); }
   if (!roadBusy && roadQueue.length) buildRoadTile(roadQueue.shift());
 }
 async function buildRoadTile(t) {
-  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], idx = []; let n = 0, t0 = performance.now();
+  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], al = [], idx = [], wpos = [], war = [], wal = [], widx = []; let n = 0, wn = 0, t0 = performance.now();
   for (const ei of list) {
     if (performance.now() - t0 > 8) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
     const e = ROADS.edges[ei], hw = RW(e[3]), g = e[6], P = []; for (let i = 0; i < g.length; i += 2) P.push([g[i], g[i + 1]]);
     const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(L / 8); for (let s = 1; s <= m; s++) Q.push([a[0] + (b[0] - a[0]) * s / m, a[1] + (b[1] - a[1]) * s / m]); }
-    let along = 0; const base = n;
+    let along = 0; const base = n; let tot = 0; for (let i = 1; i < Q.length; i++) tot += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
+    const sw = e[3] >= 25 && e[3] < 70 ? (e[3] >= 40 ? 3 : 2.3) : 0;
     for (let i = 0; i < Q.length; i++) { const a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; if (i) along += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
-      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); n++; }
-      if (i) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); } }
+      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); al.push(tot); n++; }
+      const inT = i && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) >= 0 && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) < META.tile && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) >= 0 && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) < META.tile;
+      if (inT) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); }
+      if (sw) { for (const sg of [-1, 1]) for (const [ww, xx] of [[hw, 0], [hw + sw, sw]]) { const x = Q[i][0] - dz * ww * sg, z = Q[i][1] + dx * ww * sg; wpos.push(x, tY(x, z) + .33, z); war.push(xx, along, ei, sw); wal.push(tot); wn++; }
+        if (inT) { for (let s2 = 0; s2 < 2; s2++) { const q = wn - 4 + s2 * 2, p0 = q - 4; widx.push(p0, p0 + 1, q, p0 + 1, q + 1, q); } } } }
   }
-  if (n) { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(ar, 4)); gg.setIndex(idx); gg.computeBoundingSphere();
-    const mat = new THREE.ShaderMaterial({ vertexShader: roadVS, fragmentShader: roadFS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile } } });
-    const m = new THREE.Mesh(gg, mat); m.renderOrder = 1; scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
+  if (n) { const U = { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU };
+    const mk = (P, AR, AL, I, fs, ro) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(AR, 4)); gg.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); gg.setIndex(I); gg.computeBoundingSphere();
+      const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: roadVS, fragmentShader: fs, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: U });
+      const m = new THREE.Mesh(gg, mat); m.renderOrder = ro; return m; };
+    const m = mk(pos, ar, al, idx, roadFS, 2); if (wn) m.add(mk(wpos, war, wal, widx, walkFS, 1)); scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
   roadBusy = false;
+}
+
+
+
+const treeVS = `attribute vec3 color; uniform float trunk; varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vL;
+void main(){ vL=position; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
+ vec3 ic=vec3(1.);
+ #ifdef USE_INSTANCING_COLOR
+ ic=instanceColor;
+ #endif
+ vC=trunk>.5? vec3(.37,.29,.23) : color*ic; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const treeFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float trunk; varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vL; ${FOGF} ${LIGHT}
+float th(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}
+void main(){ vec3 n=normalize(vN); float d=max(dot(n,sun),0.)*.85+.15; float s=shadowAt(vWp,n);
+ float leaf=trunk>.5?1.:.84+.3*th(floor(vWp*2.6)); vec3 c=vC*leaf*(amb(n)*.95+SUNC*.62*d*s); c*=1.-.15*wet;
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+/* ---------- copa das árvores: esfera irregular com sombreamento por baixo e variação de folhagem ---------- */
+function crownGeo() {
+  const g = new THREE.IcosahedronGeometry(1, LOW ? 0 : 1), p = g.attributes.position, n = p.count, col = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+  const hk = (x, y, z) => { const s = Math.sin(Math.round(x * 97) * 12.9898 + Math.round(y * 97) * 78.233 + Math.round(z * 97) * 37.719) * 43758.5453; return s - Math.floor(s); };
+  for (let i = 0; i < n; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = hk(x, y, z), k2 = hk(z, x, y);
+    const lump = 1 + (k - .5) * .34 + .08 * Math.sin(x * 5.1 + z * 3.7) * Math.cos(y * 4.3); p.setXYZ(i, x * lump, y * lump * .9 - (y < -.3 ? .12 : 0), z * lump);
+    const L = Math.hypot(x, y, z) || 1; nor[i * 3] = x / L; nor[i * 3 + 1] = y / L; nor[i * 3 + 2] = z / L;
+    const sh = (.55 + .45 * (y * .5 + .5)) * (.82 + .3 * k2); col[i * 3] = sh * .97; col[i * 3 + 1] = sh; col[i * 3 + 2] = sh * .9; }
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeBoundingSphere(); return g;
+}
+
+/* ---------- sombras do sol (mapa de profundidade visto do sol, perto da câmera) e céu ---------- */
+let SHD = null, sky = null;
+function initShadow() {
+  const S = LOW ? 1536 : 3072; const rt = new THREE.WebGLRenderTarget(S, S, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  rt.depthTexture = new THREE.DepthTexture(S, S); rt.depthTexture.type = THREE.UnsignedIntType;
+  const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 10, 6000); c.layers.set(1);
+  SHD = { rt, cam: c, S, mat: new THREE.MeshDepthMaterial(), at: null, r: 0, t: 0 }; SU.sMap.value = rt.depthTexture; SU.sTex.value.set(S, S);
+}
+const BIAS = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
+function updateShadow(dt, moving) {
+  if (!SHD) return false; const alt = street ? 2 : V.dist;
+  if (alt > 3200 || BASE !== 'sat') { if (SU.sOn.value) { SU.sOn.value = 0; return true; } return false; }
+  const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z, r = street ? 260 : cl(V.dist * 1.05, 180, 1500);
+  SHD.t += dt; const moved = !SHD.at || Math.hypot(SHD.at[0] - cx, SHD.at[1] - cz) > r * .06 || Math.abs(SHD.r - r) / r > .12;
+  if (!moved && !(moving && SHD.t > .2) && SU.sOn.value) return false;
+  SHD.t = 0; SHD.at = [cx, cz]; SHD.r = r; const cy = hAt(cx, cz);
+  const tex = (2 * r) / SHD.S; // alinha ao texel para a sombra não tremer
+  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN).normalize(), upv = new THREE.Vector3().crossVectors(SUN, right).normalize();
+  const ctr = new THREE.Vector3(cx, cy, cz); const a = Math.round(ctr.dot(right) / tex) * tex - ctr.dot(right), b = Math.round(ctr.dot(upv) / tex) * tex - ctr.dot(upv); ctr.addScaledVector(right, a).addScaledVector(upv, b);
+  const c = SHD.cam; c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 10; c.far = 6000; c.position.copy(ctr).addScaledVector(SUN, 3000); c.up.copy(upv); c.lookAt(ctr); c.updateProjectionMatrix(); c.updateMatrixWorld();
+  const sv = [sky && sky.visible, rainLines && rainLines.visible]; if (sky) sky.visible = false; if (rainLines) rainLines.visible = false;
+  scene.overrideMaterial = SHD.mat; const cc = R.getClearAlpha(); R.setRenderTarget(SHD.rt); R.clear(true, true, false); R.render(scene, c); R.setRenderTarget(null); scene.overrideMaterial = null;
+  if (sky) sky.visible = sv[0]; if (rainLines) rainLines.visible = sv[1];
+  SU.sM.value.copy(BIAS).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); SU.sOn.value = 1; return true;
+}
+const skyFS = `uniform vec3 sun; uniform vec3 fogC; varying vec3 vDir;
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*ns(p);p*=2.03;a*=.5;}return s;}
+void main(){ vec3 d=normalize(vDir); float y=d.y; vec3 zen=vec3(.30,.50,.78), hor=vec3(.74,.83,.90);
+ vec3 c=mix(hor,zen,pow(clamp(y,0.,1.),.55)); float sd=max(dot(d,sun),0.); c+=vec3(1.,.92,.75)*(pow(sd,700.)*2.2+pow(sd,24.)*.22+pow(sd,4.)*.07);
+ if(y>.02){ vec2 q=d.xz/(y+.12)*1.4; float cl=smoothstep(.52,.78,fbm(q*.9+vec2(3.1,1.7))); float lit=.86+.14*smoothstep(.4,1.,sd); c=mix(c,vec3(.97,.97,.96)*lit-vec3(.09)*smoothstep(.62,.95,fbm(q*.9+vec2(3.3,1.9))),cl*smoothstep(.02,.22,y)*.9); }
+ c=mix(c,fogC,smoothstep(.12,-.02,y)); gl_FragColor=vec4(c,1.); }`;
+function initSky() {
+  const g = new THREE.SphereGeometry(5000, 32, 16);
+  const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, uniforms: { sun: { value: SUN }, fogC: { value: FOGC } },
+    vertexShader: `varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_Position=p.xyww; }`, fragmentShader: skyFS });
+  sky = new THREE.Mesh(g, m); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+}
+
+/* ---------- carros: estacionados junto ao meio-fio e andando nas vias principais ---------- */
+const carVS = `varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD;
+void main(){ vL=position; vNl=normal; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
+ #ifdef USE_INSTANCING_COLOR
+ vC=instanceColor;
+ #else
+ vC=vec3(.8);
+ #endif
+ vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const carFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform vec4 shape; varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD; ${FOGF} ${LIGHT}
+void main(){ float belt=shape.x, roof=shape.y, L2=shape.z, bp=shape.w; vec3 n=normalize(vN); vec3 v=normalize(cam-vWp); vec3 r=reflect(-v,n);
+ vec3 sky=mix(vec3(.55,.62,.68),vec3(.88,.92,.97),clamp(r.y*1.5,0.,1.)); sky=mix(vec3(.25,.26,.26),sky,smoothstep(-.1,.08,r.y)); float fr=pow(1.-max(dot(n,v),0.),3.);
+ vec3 c=vC; float swc=shadowAt(vWp,n); float spec=pow(max(dot(r,sun),0.),40.)*swc; bool glass=false;
+ if(vL.y>belt+.02 && vL.y<roof-.05 && vNl.y<.8){ glass=true; if(abs(vNl.z)>.6 && abs(vL.x-bp)<.07) glass=false; if(abs(vNl.z)>.6 && (vL.x>L2-.55||vL.x<-L2+.4)) glass=abs(vNl.x)>.2; }
+ vec3 col;
+ if(glass){ col=mix(vec3(.05,.06,.07),sky,.25+.6*fr); col+=spec*.9; }
+ else if(vL.y<.42){ col=vec3(.10,.10,.11); }
+ else { col=c*(amb(n)*1.05+SUNC*.5*max(dot(n,sun),0.)*swc); col=mix(col,sky*(.6+.4*dot(c,vec3(.33))),.12+.45*fr); col+=spec*.6; }
+ if(vNl.x>.6 && vL.y>.55 && vL.y<.78 && abs(vL.z)>.45 && !glass) col=vec3(.92,.92,.88);
+ if(vNl.x<-.6 && vL.y>.62 && vL.y<.86 && abs(vL.z)>.5 && !glass) col=vec3(.62,.06,.05);
+ col*=mix(.7,1.,swc); col*=1.-.2*wet; gl_FragColor=vec4(mix(grade(col),fogC,fogF(vD)),1.); }`;
+const CARK = [ // perfil lateral (comprimento x altura), largura, cintura, teto, meio-comprimento, coluna B
+  { p: [[-2.05, .3], [2.05, .3], [2.07, .66], [1.92, .8], [.95, .96], [.2, 1.43], [-1.45, 1.43], [-1.97, 1.0], [-2.07, .82]], w: 1.72, belt: .96, roof: 1.43, L: 2.05, bp: -.35, n: .38 },
+  { p: [[-2.25, .3], [2.25, .3], [2.27, .66], [2.1, .8], [1.1, .93], [.35, 1.42], [-.95, 1.42], [-1.72, 1.0], [-2.22, .95], [-2.27, .7]], w: 1.76, belt: .95, roof: 1.42, L: 2.25, bp: -.25, n: .3 },
+  { p: [[-2.25, .38], [2.25, .38], [2.27, .82], [2.12, 1.0], [1.3, 1.1], [.72, 1.7], [-2.02, 1.72], [-2.22, 1.25], [-2.27, .92]], w: 1.84, belt: 1.12, roof: 1.72, L: 2.25, bp: -.45, n: .22 },
+  { p: [[-2.6, .38], [2.6, .38], [2.62, .85], [2.45, 1.02], [1.55, 1.12], [1.0, 1.72], [-.1, 1.74], [-.15, 1.15], [-2.6, 1.15], [-2.62, .9]], w: 1.86, belt: 1.13, roof: 1.74, L: 2.6, bp: .45, n: .1 }];
+const CARCOL = [[.93, .93, .92], [.93, .93, .92], [.93, .93, .92], [.72, .73, .74], [.72, .73, .74], [.45, .46, .48], [.45, .46, .48], [.08, .08, .09], [.08, .08, .09], [.55, .07, .06], [.12, .2, .4], [.62, .6, .55], [.2, .3, .22]];
+let CARS = null, carsOn = true, carMovT = 0;
+function carGeoms() {
+  return CARK.map(k => {
+    const sh = new THREE.Shape(k.p.map(([x, y]) => new THREE.Vector2(x, y)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: k.w - .12, bevelEnabled: true, bevelThickness: .06, bevelSize: .06, bevelSegments: 2, curveSegments: 1 });
+    g.translate(0, 0, -(k.w - .12) / 2); g.computeVertexNormals();
+    const wr = .31, wl = [];
+    for (const sx of [k.L * .62, -k.L * .66]) for (const sz of [-1, 1]) { const c = new THREE.CylinderGeometry(wr, wr, .22, 10); c.rotateX(Math.PI / 2); c.translate(sx, wr, sz * (k.w / 2 - .1)); wl.push(c); }
+    const wg = mergeGeo(wl);
+    return { g, wg, k };
+  });
+}
+function mergeGeo(list) { let n = 0; for (const g of list) n += g.toNonIndexed().attributes.position.count; const P = new Float32Array(n * 3), N = new Float32Array(n * 3); let o = 0;
+  for (const g0 of list) { const g = g0.toNonIndexed(); P.set(g.attributes.position.array, o * 3); N.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; }
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.BufferAttribute(P, 3)); m.setAttribute('normal', new THREE.BufferAttribute(N, 3)); return m; }
+function initCars() {
+  if (CARS) return; const G = carGeoms(); const MAXP = LOW ? 900 : 2600, MAXM = LOW ? 60 : 160;
+  const wheelMat = new THREE.MeshLambertMaterial({ color: 0x1b1b1c });
+  CARS = { kinds: G.map(({ g, wg, k }) => {
+    const mat = new THREE.ShaderMaterial({ vertexShader: carVS, fragmentShader: carFS, uniforms: { ...common(), ...SU, cam: { value: new THREE.Vector3() }, shape: { value: new THREE.Vector4(k.belt, k.roof, k.L, k.bp) } } });
+    const body = new THREE.InstancedMesh(g, mat, MAXP + MAXM), wh = new THREE.InstancedMesh(wg, wheelMat, MAXP + MAXM);
+    body.setColorAt(0, new THREE.Color(1, 1, 1)); body.layers.enable(1); wh.layers.enable(1); body.count = 0; wh.count = 0; body.frustumCulled = false; wh.frustumCulled = false; scene.add(body); scene.add(wh);
+    return { body, wh, mat, k, list: [] }; }), at: null, mov: [], MAXM };
+  const pl = [new THREE.CylinderGeometry(.07, .11, 8, 6).translate(0, 4, 0), new THREE.BoxGeometry(1.7, .09, .09).translate(.8, 7.9, 0), new THREE.BoxGeometry(.55, .14, .26).translate(1.6, 7.82, 0)];
+  CARS.poles = new THREE.InstancedMesh(mergeGeo(pl), new THREE.MeshLambertMaterial({ color: 0x8a8d90 }), LOW ? 300 : 900); CARS.poles.count = 0; CARS.poles.frustumCulled = false; CARS.poles.layers.enable(1); scene.add(CARS.poles);
+}
+const hsh = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+function carKind(r) { let acc = 0; for (let i = 0; i < CARK.length; i++) { acc += CARK[i].n; if (r < acc) return i; } return 0; }
+function nodeAdj() { if (ROADS._adj) return ROADS._adj; const m = new Map(); ROADS.edges.forEach((e, ei) => { if (RW(e[3]) < 3) return; for (const nd of [e[0], e[1]]) { let a = m.get(nd); if (!a) { a = []; m.set(nd, a); } a.push(ei); } }); return ROADS._adj = m; }
+function placeCars(cx, cz) { // carros estacionados e em movimento perto do centro da vista
+  const R0 = 650, Mt = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s1 = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), col = new THREE.Color();
+  for (const K of CARS.kinds) K.list = [];
+  const mov = [];
+  for (let ei = 0; ei < ROADS.edges.length; ei++) { const e = ROADS.edges[ei], g = e[6]; if (Math.abs(g[0] - cx) > R0 + 400 || Math.abs(g[1] - cz) > R0 + 400) continue;
+    const hw = RW(e[3]); if (hw < 3 || e[3] >= 70) continue; const E = edgeGeom(ei), L = E._c[E._c.length - 1]; if (L < 14) continue;
+    const mid = ptAt(ei, L / 2); if (Math.hypot(mid[0] - cx, mid[1] - cz) > R0 + L / 2) continue;
+    if (e[3] <= 50) for (const sg of (hw >= 4.5 ? [-1, 1] : [-1])) for (let d = 9; d < L - 9; d += 5.9) { // estacionados
+      const r = hsh(ei * 1.3 + sg, d); if (r > .6) continue; const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const off = hw - 1.0, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0) continue;
+      const k = carKind(hsh(d, ei)); const yaw = Math.atan2(-dz, dx) + (sg < 0 ? Math.PI : 0); CARS.kinds[k].list.push([x, z, yaw, Math.floor(hsh(ei, d * 3) * CARCOL.length)]); }
+    if (e[3] >= 30 && mov.length < CARS.MAXM) { const nC = Math.floor(L / 70 + hsh(ei, 7) * 1.5); for (let c = 0; c < nC && mov.length < CARS.MAXM; c++) mov.push({ e: ei, s: hsh(ei, c) * L, dir: hsh(c, ei) > .5 ? 1 : -1, v: 7 + hsh(ei, c + 3) * 6, k: carKind(hsh(c + 9, ei)), col: Math.floor(hsh(c, ei * 2) * CARCOL.length) }); }
+  }
+  CARS.mov = mov; CARS.at = [cx, cz];
+  let np = 0; for (let ei = 0; ei < ROADS.edges.length && np < CARS.poles.instanceMatrix.count; ei++) { const e = ROADS.edges[ei], g = e[6]; if (e[3] < 30 || e[3] >= 70 || Math.abs(g[0] - cx) > R0 || Math.abs(g[1] - cz) > R0) continue; // postes de luz
+    const hw = RW(e[3]), E = edgeGeom(ei), L = E._c[E._c.length - 1];
+    for (let d = 12, sg = 1; d < L - 6 && np < CARS.poles.instanceMatrix.count; d += 34, sg = -sg) { const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const off = hw + .55, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0) continue;
+      q.setFromAxisAngle(up, Math.atan2(dx * sg, dz * sg)); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); CARS.poles.setMatrixAt(np++, Mt); } }
+  CARS.poles.count = np; CARS.poles.instanceMatrix.needsUpdate = true;
+  for (const K of CARS.kinds) { K.np = Math.min(K.list.length, K.body.instanceMatrix.count - 0); let i = 0;
+    for (const [x, z, yaw, ci] of K.list) { if (i >= K.body.instanceMatrix.count - CARS.MAXM) break; q.setFromAxisAngle(up, yaw); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); K.body.setMatrixAt(i, Mt); K.wh.setMatrixAt(i, Mt); const cc = CARCOL[ci]; col.setRGB(cc[0], cc[1], cc[2]); K.body.setColorAt(i, col); i++; }
+    K.np = i; }
+  moveCars(0, true);
+}
+function moveCars(dt, force) {
+  const Mt = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s1 = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), col = new THREE.Color(); const adj = nodeAdj();
+  const cnt = CARS.kinds.map(K => K.np);
+  for (const m of CARS.mov) { const E = edgeGeom(m.e), L = E._c[E._c.length - 1]; m.s += m.v * dt * m.dir;
+    if (m.s > L || m.s < 0) { const e = ROADS.edges[m.e], nd = m.s > L ? e[1] : e[0]; const opts = (adj.get(nd) || []).filter(x => x !== m.e); if (opts.length) { const ne = opts[Math.floor(hsh(m.s, nd) * opts.length) % opts.length], ee = ROADS.edges[ne]; const NL = edgeGeom(ne)._c[edgeGeom(ne)._c.length - 1]; m.e = ne; if (ee[0] === nd) { m.dir = 1; m.s = 0; } else { m.dir = -1; m.s = NL; } } else { m.dir = -m.dir; m.s = cl(m.s, 0, L); } }
+    const hw = RW(ROADS.edges[m.e][3]); const a = ptAt(m.e, m.s - 1.2), b = ptAt(m.e, m.s + 1.2); let dx = (b[0] - a[0]) * m.dir, dz = (b[1] - a[1]) * m.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    const off = hw < 4.5 ? .9 : ROADS.edges[m.e][3] <= 50 ? hw - 3.6 : hw * .5; const x = (a[0] + b[0]) / 2 - dz * off, z = (a[1] + b[1]) / 2 + dx * off;
+    const K = CARS.kinds[m.k], i = cnt[m.k]++; if (i >= K.body.instanceMatrix.count) continue; q.setFromAxisAngle(up, Math.atan2(-dz, dx)); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); K.body.setMatrixAt(i, Mt); K.wh.setMatrixAt(i, Mt);
+    if (force) { const cc = CARCOL[m.col]; col.setRGB(cc[0], cc[1], cc[2]); K.body.setColorAt(i, col); } }
+  CARS.kinds.forEach((K, k) => { K.body.count = K.wh.count = cnt[k]; K.body.instanceMatrix.needsUpdate = true; K.wh.instanceMatrix.needsUpdate = true; if (K.body.instanceColor) K.body.instanceColor.needsUpdate = true; });
+}
+function carsStep(dt) { // devolve true se precisa redesenhar
+  const close = street || V.dist < 900; if (CARS) CARS.poles.visible = !!(street || V.dist < 500) && BASE === 'sat'; if (!carsOn || !close || BASE !== 'sat') { if (CARS) for (const K of CARS.kinds) { K.body.visible = K.wh.visible = false; } return false; }
+  if (!ROADS) { roadsNear(); return false; } if (!CARS) initCars();
+  const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z;
+  if (!CARS.at || Math.hypot(CARS.at[0] - cx, CARS.at[1] - cz) > 220) placeCars(cx, cz);
+  for (const K of CARS.kinds) { K.body.visible = K.wh.visible = true; K.mat.uniforms.cam.value.copy(cam.position); }
+  if (reduce) return false; carMovT += dt; if (carMovT < 1 / 30) return false; moveCars(carMovT); carMovT = 0; return true;
 }
 
 /* ---------- prédios e árvores por blocos (~4 km) ---------- */
@@ -674,12 +940,12 @@ async function buildBlock(buf) {
   }
   for (const [k, W] of walls) { if (!W.p.length) continue;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(W.p), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(W.n), 3)); g.setAttribute('aW', new THREE.BufferAttribute(new Float32Array(W.w), 4)); g.setAttribute('aB', new THREE.BufferAttribute(new Float32Array(W.b), 2)); g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, wallMat); m.userData.kind = 'b'; m.userData.tile = k; grp.add(m); }
+    const m = new THREE.Mesh(g, wallMat); m.layers.enable(1); m.userData.kind = 'b'; m.userData.tile = k; grp.add(m); }
   for (const r of roofs.values()) {
     const t = tiles.get(r.i + ',' + r.j); if (!t) continue;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(r.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(r.n, 3)); g.setAttribute('aP', new THREE.Float32BufferAttribute(r.a, 1)); g.computeBoundingSphere();
-    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile } } });
-    const m = new THREE.Mesh(g, mat); m.userData.kind = 'b'; m.userData.tile = r.i + ',' + r.j; grp.add(m);
+    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU } });
+    const m = new THREE.Mesh(g, mat); m.layers.enable(1); m.userData.kind = 'b'; m.userData.tile = r.i + ',' + r.j; grp.add(m);
   }
   // árvores, separadas por ladrilho para mostrar só as próximas
   if (nt) {
@@ -695,7 +961,7 @@ async function buildBlock(buf) {
         M4.compose(p3.set(x, y + (trunkH - 1.5) / 2, z), q4, s3.set(1 + r * .08, trunkH + 1.5 + rr * .4, 1 + r * .08)); it.setMatrixAt(k, M4);
         const f = 1.25 + ((x * 1.7 + z) % 1) * .2; col.setRGB(Math.min(1, cr / 255 * f), Math.min(1, cg / 255 * f * 1.04), Math.min(1, cb / 255 * f)); ic.setColorAt(k, col); }
       ic.instanceMatrix.needsUpdate = true; it.instanceMatrix.needsUpdate = true; if (ic.instanceColor) ic.instanceColor.needsUpdate = true;
-      ic.frustumCulled = false; it.frustumCulled = false; ic.userData.kind = 't'; it.userData.kind = 't'; ic.userData.tile = it.userData.tile = kk; grp.add(ic); grp.add(it);
+      ic.frustumCulled = false; it.frustumCulled = false; ic.layers.enable(1); it.layers.enable(1); ic.userData.kind = 't'; it.userData.kind = 't'; ic.userData.tile = it.userData.tile = kk; grp.add(ic); grp.add(it);
     }
   }
   return grp;
@@ -1116,7 +1382,7 @@ function wire() {
   $('mhome').onclick = () => flyTo(-200, 150, 1700, .85);
   $('mlay').onclick = () => $('mlayers').hidden = !$('mlayers').hidden;
   $('mbase').onclick = () => setBase(BASE === 'sat' ? 'map' : 'sat'); $('ly-sat').onchange = () => setBase('sat'); $('ly-map').onchange = () => setBase('map');
-  $('ly-b').onchange = e => { bOn = e.target.checked; applyLayerVis(); dirty = true; }; $('ly-t').onchange = e => { tOn = e.target.checked; applyLayerVis(); dirty = true; };
+  $('ly-b').onchange = e => { bOn = e.target.checked; applyLayerVis(); dirty = true; }; $('ly-t').onchange = e => { tOn = e.target.checked; applyLayerVis(); dirty = true; }; $('ly-c').onchange = e => { carsOn = e.target.checked; dirty = true; };
   $('ly-w').onchange = e => { waterOn = e.target.checked; updateLOD(); dirty = true; };
   $('ly-n').onchange = e => { nOn = e.target.checked; dirty = true; }; $('ly-p').onchange = e => { pOn = e.target.checked; dirty = true; };
   $('ly-r').onchange = e => { rOn = e.target.checked; dirty = true; };
@@ -1148,7 +1414,8 @@ function loop(now) {
   blkT += dt; if (blkT > (interacting ? 2 : .8)) { blkT = 0; ensureBlocksNear(false); }
   if (!$('mbasin').hidden && bMode === 'r' && RF.length > 1) { bAnim += dt; if (bAnim > (bIdx === RF.length - 1 ? 1.8 : .4)) { bAnim = 0; bIdx = (bIdx + 1) % RF.length; drawBasin(); } }
   if (SIM.play && SIM.series) { SIM.t += dt * 8; const mx = +$('mst').max; if (SIM.t >= mx) { SIM.t = mx; SIM.play = false; $('msplay').textContent = '▶'; } $('mst').value = SIM.t | 0; if ((SIM.t | 0) !== SIM.lastT) { SIM.lastT = SIM.t | 0; applySimT(); } }
-  const raining = rainStep(dt);
+  const raining = rainStep(dt); const carsMoved = carsStep(dt); if (carsMoved) dirty = true; if (sky) sky.position.copy(cam.position);
+  if ((dirty || carsMoved) && updateShadow(dt, carsMoved)) dirty = true;
   // desenha só quando algo mudou; a água anima a ~15 quadros/s quando aparece na tela
   let waterVis = false; for (const t of tiles.values()) if (t.water && t.water.visible && t.d < 3000) { waterVis = true; break; }
   waterT += dt; const waterTick = waterVis && !reduce && waterT > 1 / 15;
@@ -1159,6 +1426,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, get SHD() { return SHD; }, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
