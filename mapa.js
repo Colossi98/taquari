@@ -112,6 +112,8 @@ const css = `
 #mrsug button:hover{background:#f1f3f4}
 #mstreet{left:50%;top:12px;transform:translateX(-50%);z-index:4;padding:6px 8px 6px 14px;display:flex;align-items:center;gap:10px}
 #mstreet b{font:700 16px "Barlow Condensed",sans-serif}
+#mstph{background:#fff!important;color:#1a73e8!important;border:1px solid #1a73e8!important}
+#mlyv{position:absolute;inset:0;z-index:7;background:#111;display:flex;flex-direction:column}#mlyv[hidden]{display:none}#mlyh{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#fff;color:#202124;font-size:14px;box-shadow:0 1px 4px rgba(0,0,0,.25);z-index:2}#mlyh b{font:700 17px "Barlow Condensed",sans-serif}#mlyh span{color:#5f6368;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mlyh button{background:#1a73e8;color:#fff;border:0;border-radius:18px;min-height:36px;padding:0 14px;font-weight:600}#mlyh button.sec{background:#fff;color:#1a73e8;border:1px solid #dadce0}#mlyc{flex:1;position:relative;min-height:0}#mlyw{position:absolute;left:12px;bottom:12px;z-index:3;background:rgba(255,255,255,.95);border-radius:10px;padding:8px 12px;font-size:14px;max-width:min(420px,calc(100% - 24px));display:none}
 #mstreet button{background:#1a73e8;color:#fff;border:0;border-radius:18px;min-height:38px;padding:0 14px;font-weight:600}
 #mapa .chev{position:absolute;z-index:3;background:none;border:0;padding:0;min-width:70px;min-height:70px;cursor:pointer;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
 #mapa .chev:hover svg path{fill:#d2e3fc}
@@ -182,7 +184,8 @@ const html = `
   <div class="bl" id="mbl"></div>
   <div class="st" id="mbst"></div>
 </div>
-<div class="mbox" id="mstreet" hidden><b id="mstn">Nível da rua</b><button id="mstx">Sair</button></div>
+<div class="mbox" id="mstreet" hidden><b id="mstn">Nível da rua</b><button id="mstph" hidden>Fotos reais</button><button id="mstx">Sair</button></div>
+<div id="mlyv" hidden><div id="mlyh"><b>Fotos da rua</b><span id="mlyi">procurando fotos…</span><button class="sec" id="mly3d">Ver em 3D</button><button id="mlyx">Fechar</button></div><div id="mlyc"></div><div id="mlyw"></div></div>
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
@@ -1104,7 +1107,8 @@ function selectPoint(x, z, o = {}) {
    <div class="row"><span>Bairro</span><span>${esc(nearestBairro(x, z) || '—')}</span></div>`); bindActs(); };
   draw(); cardRefresh = draw;
 }
-function bindActs() { $('mcard').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { if (!sel) return; if (b.dataset.a === 'route') openRoute(sel); else enterStreet(sel.x, sel.z); }); }
+function bindActs() { const a = $('mcard').querySelector('.acts'); if (a && MLY_ON && !a.querySelector('[data-a=photo]')) { const b = document.createElement('button'); b.dataset.a = 'photo'; b.textContent = 'Fotos da rua'; a.appendChild(b); }
+  $('mcard').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { if (!sel) return; if (b.dataset.a === 'route') openRoute(sel); else if (b.dataset.a === 'photo') openPhotos(sel.x, sel.z); else enterStreet(sel.x, sel.z); }); }
 
 /* ---------- rotas (desviando de ruas alagadas) ---------- */
 let RG = null, routeMesh = null, rState = { from: null, to: null, mode: 'car', avoid: true, pickMode: false };
@@ -1195,6 +1199,46 @@ function drawChevrons() {
 function walkTo(ei, d) { const p = ptAt(ei, d); street.walk = { x: p[0], z: p[1], e: ei, d }; hideChevrons(); }
 function walkToPoint(x, z) { const sn = snapRoad(x, z); street.walk = { x, z, e: sn ? sn.e : null, d: sn ? sn.d : 0, free: true }; hideChevrons(); }
 
+
+/* ---------- fotos reais de rua (Mapillary, CC BY-SA) quando o site está hospedado e há token em config.js ---------- */
+const MLY_TOKEN = (window.TAQ_CONFIG && window.TAQ_CONFIG.mapillaryToken) || '';
+const MLY_ON = location.protocol.startsWith('http') && !/(claude|anthropic|claudeusercontent)/.test(location.hostname) && /^MLY\|/.test(MLY_TOKEN);
+let mlyViewer = null, mlyLib = null, mlyCache = new Map();
+function m2ll(x, z) { const N = 2 ** 18 * 256, X = x / META.mpp + X0m, Y = z / META.mpp + Y0m; return [X / N * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / N))) * 180 / Math.PI]; }
+async function mlyNear(x, z) { // foto mais próxima (prefere 360° e recente)
+  const key = Math.round(x / 40) + ',' + Math.round(z / 40); if (mlyCache.has(key)) return mlyCache.get(key);
+  let best = null;
+  for (const R of [45, 120, 260]) {
+    const [w, sN] = m2ll(x - R, z + R), [e, n] = m2ll(x + R, z - R);
+    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(MLY_TOKEN)}&fields=id,computed_geometry,geometry,captured_at,is_pano&bbox=${w.toFixed(6)},${sN.toFixed(6)},${e.toFixed(6)},${n.toFixed(6)}&limit=200`;
+    let j; try { j = await fetch(url).then(r => r.json()); } catch (err) { break; }
+    if (j.error) { mlyCache.set(key, { err: j.error.message }); return { err: j.error.message }; }
+    for (const im of (j.data || [])) { const g = (im.computed_geometry || im.geometry); if (!g) continue; const [lx, lz] = ll2m(g.coordinates[0], g.coordinates[1]); const d = Math.hypot(lx - x, lz - z);
+      const age = (Date.now() - (im.captured_at || 0)) / 3.15e10; const sc = d + (im.is_pano ? -12 : 0) + Math.min(age, 10) * 4; if (!best || sc < best.sc) best = { id: im.id, d, sc, t: im.captured_at, pano: im.is_pano, x: lx, z: lz }; }
+    if (best) break;
+  }
+  mlyCache.set(key, best); return best;
+}
+function loadMlyLib() {
+  if (mlyLib) return mlyLib;
+  mlyLib = new Promise((res, rej) => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://cdn.jsdelivr.net/npm/mapillary-js@4.1.2/dist/mapillary.css'; document.head.appendChild(l);
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/mapillary-js@4.1.2/dist/mapillary.js'; sc.onload = () => res(window.mapillary); sc.onerror = rej; document.head.appendChild(sc); });
+  return mlyLib;
+}
+async function openPhotos(x, z) {
+  if (!MLY_ON) return; const v = $('mlyv'); v.hidden = false; $('mlyi').textContent = 'procurando fotos perto daqui…'; const w = $('mlyw'); w.style.display = 'none';
+  const near = await mlyNear(x, z);
+  if (!near || near.err) { $('mlyi').textContent = near && near.err ? 'O Mapillary recusou o token (confira o config.js).' : 'Ainda não há fotos de rua publicadas perto deste ponto.'; w.style.display = 'block'; w.innerHTML = near && near.err ? 'Erro do Mapillary: ' + esc(near.err) : 'Qualquer pessoa pode fotografar a rua com o app do Mapillary e publicar; as fotos passam a aparecer aqui.'; return; }
+  const when = near.t ? new Date(near.t).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }) : '';
+  $('mlyi').textContent = `${near.pano ? 'Foto 360°' : 'Foto'} a ${Math.round(near.d)} m${when ? ' · ' + when : ''} · arraste para olhar, toque nas setas para andar · Fotos: Mapillary, CC BY-SA`;
+  try { const M = await loadMlyLib();
+    if (!mlyViewer) { mlyViewer = new M.Viewer({ accessToken: MLY_TOKEN, container: 'mlyc', imageId: near.id, component: { cover: false } });
+      mlyViewer.on('image', ev => { const im = ev.image; if (!im || !im.lngLat) return; const [lx, lz] = ll2m(im.lngLat.lng, im.lngLat.lat); pins = pins.filter(p => p.s); pins.push({ x: lx, y: hAt(lx, lz) + 2, z: lz }); sel = { x: lx, z: lz, title: 'Foto da rua' }; const d = im.capturedAt ? new Date(im.capturedAt).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }) : ''; $('mlyi').textContent = `${im.cameraType === 'spherical' ? 'Foto 360°' : 'Foto'}${d ? ' · ' + d : ''}${im.creatorUsername ? ' · por ' + im.creatorUsername : ''} · Fotos: Mapillary, CC BY-SA`; dirty = true; }); }
+    else { mlyViewer.moveTo(near.id).catch(() => { }); mlyViewer.resize(); }
+  } catch (e) { $('mlyi').textContent = 'Não foi possível abrir o visor de fotos agora.'; }
+}
+function closePhotos() { $('mlyv').hidden = true; }
+
 /* ---------- modo rua ---------- */
 let street = null; const keys = new Set();
 function enterStreet(x, z) {
@@ -1202,6 +1246,7 @@ function enterStreet(x, z) {
     street = { x: px, z: pz, e: se, d: sd, yaw: (() => { if (se == null) return 0; const a = ptAt(se, sd + 3), b = ptAt(se, sd - 3); return Math.atan2(a[0] - b[0], -(a[1] - b[1])); })(), pitch: .02 };
     ctl.enabled = false; $('mstreet').hidden = false; $('mchip').hidden = true; $('mbasin').hidden = true; $('mpad').hidden = !LOW && !('ontouchstart' in window); $('mcard').hidden = true; $('mroute').hidden = true; $('mstn').textContent = 'Nível da rua · toque nas setas ou no chão para andar, arraste para olhar'; cam.near = .3; cam.updateProjectionMatrix(); fly = null; };
   if (!ROADS) loadRoads().then(go).catch(go); else go();
+  $('mstph').hidden = !MLY_ON; if (MLY_ON) mlyNear(x, z).then(n => { if (n && !n.err && street) { $('mstph').textContent = n.pano ? 'Foto 360° real' : 'Foto real'; msg('Há fotos reais desta rua: toque em "' + $('mstph').textContent + '".', 4500); } else $('mstph').hidden = true; });
 }
 function exitStreet() { if (!street) return; street = null; ctl.enabled = true; $('mstreet').hidden = true; $('mpad').hidden = true; $('mchip').hidden = false; hideChevrons(); applyView(); dirty = true; }
 function streetStep(dt) {
@@ -1370,7 +1415,7 @@ function wire() {
   addEventListener('keydown', e => { if (!active) return; if (e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); if (street) { keys.add(k); if (k === 'escape') exitStreet(); if (k.startsWith('arrow')) e.preventDefault(); } });
   addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
   $('mpad').querySelectorAll('button').forEach(b => { const k = 'p' + b.dataset.k; b.addEventListener('pointerdown', () => keys.add(k)); ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => keys.delete(k))); });
-  $('mstx').onclick = exitStreet;
+  $('mstx').onclick = exitStreet; $('mstph').onclick = () => { if (street) openPhotos(street.x, street.z); }; $('mlyx').onclick = closePhotos; $('mly3d').onclick = () => { closePhotos(); if (!street && sel) enterStreet(sel.x, sel.z); };
   const q = $('mq');
   q.addEventListener('input', () => { $('mqx').hidden = !q.value; showSug(doSearch(q.value), $('msug'), pickResult); });
   q.addEventListener('keydown', e => { const box = $('msug'); const bs = box.querySelectorAll('button'); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!bs.length) return; sugOn = (sugOn + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length; bs.forEach((b, i) => b.classList.toggle('on', i === sugOn)); } else if (e.key === 'Enter') { const it = sugItems[Math.max(0, sugOn)]; if (it) pickResult(it); } else if (e.key === 'Escape') box.hidden = true; });
