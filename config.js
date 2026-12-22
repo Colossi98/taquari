@@ -1,7 +1,8 @@
 // Chaves do site. Cole as chaves entre as aspas e salve (Commit changes).
 // Deixe em branco o que não for usar. Restrinja cada chave ao endereço do site no painel de quem a emitiu.
 window.TAQ_CONFIG = {
-  esriKey: '',       // ArcGIS Location Platform (imagem aérea licenciada)
+  esriKey: 'AAPTauyJiVgo7rhwSLRadssm38g..A4jnKKB9cUPi_HeLE8iwiVvQRvc5kE6G1KzhHfBwJ4Ti07ALr0G96xqBOdlvnUQAFRdnu1PHNenPIevtoIj_VdlZLP6GeYw210F8uFAm4NZsAWQNofT0N5AUXWgd8hmbDfw2ApJcW3Fdn2jw-ooZ9ajbu62yvkPK85WodUfUv5BGul-FqzObqiiaTy8tuv7yTLWihJy05uVIldNmxzVF4_Somzi-1YwWV55bwfW14YmR_ZczsLGfLQ..AT1_7NHYtpXn',       // ArcGIS Location Platform (imagem aérea licenciada)
   googleKey: '',     // Google Maps Platform, Map Tiles API (3D fotorrealista), opcional
   mapillaryToken: '' // Mapillary (fotos de rua), opcional
 };
+ 
