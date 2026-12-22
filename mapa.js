@@ -1,0 +1,1103 @@
+/* Mapa 3D de Lajeado: imagem aérea, prédios, árvores, busca, rotas, modo rua e chuva por radar */
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = (v, d = 1) => (+v).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const LOW = matchMedia('(max-width:900px)').matches || (navigator.hardwareConcurrency || 8) <= 4;
+const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const SUN = new THREE.Vector3(-0.492, 0.643, -0.587).normalize(); // mesma direção do sol na foto aérea (sombras para sudeste)
+const FOGC = new THREE.Color(0xc9d6de), FOGD = 1 / 7000;
+const UBPAL = [-10,6512985,-9,6710106,-8,6907484,-7,7104605,-6,7301983,-5,7499361,-4,7696482,-3,7893860,-2,8156517,-1,8353895,0,8551273,1,8748394,2,8945772,3,9142893,4,9340271,5,9603185,6,10392437,7,11181689,8,11970942,9,12760194,10,13549703,11,13812875,12,14076047,13,14339219,14,14602391,15,8969710,16,7131627,17,5359080,18,3586789,19,1814242,20,41952,21,39637,22,37322,23,35007,24,32692,25,30634,26,28835,27,27036,28,25237,29,23438,30,21896,31,20864,32,20088,33,19056,34,18280,35,16772608,36,16769024,37,16765440,38,16762112,39,16758528,40,16755200,41,16752384,42,16749824,43,16747264,44,16744704,45,16729088,46,15873536,47,15083520,48,14228224,49,13438208,50,12648448,51,11010048,52,9371648,53,7733248,54,6094848,55,16755455,56,16752639,57,16750079,58,16747519,59,16744959,60,16742399,61,16739583,62,16737023,63,16734463,64,16731903,65,16777215,66,16777215,67,16777215,68,16777215,69,16777215,70,16777215,71,16777215,72,16777215,73,16777215,74,16777215,75,65280,76,65280,77,65280,78,65280,79,65280,80,65280,-9,13565951,-8,13500415,-7,13434879,-6,13369343,-5,13369343,-4,13303807,-3,13238271,-2,13172735,-1,13107199,0,13107199,1,13041663,2,12976127,3,12910591,4,12845055,5,12845055,6,12779519,7,12713983,8,12648447,9,12582911,10,12582911,11,12122367,12,11727615,13,11267071,14,10872319,15,10477567,16,10017023,17,9622271,18,9161727,19,8766975,20,8372223,21,7911679,22,7516927,23,7056383,24,6661631,25,6266879,26,6003711,27,5806335,28,5608959,29,5411583,30,5214207,31,4951039,32,4753663,33,4556287,34,4358911,35,4161535,36,3898367,37,3700991,38,3503615,39,3306239,40,3108863,41,2845695,42,2648319,43,2450943,44,2253567,45,2056191,46,1793023,47,1595647,48,1398271,49,1200895,50,1003519,51,805887,52,608511,53,411135,54,148223,55,16383,56,15359,57,14591,58,13823,59,13055,60,12287,61,11263,62,10495,63,9727,64,8959,65,8191,66,7167,67,6399,68,5631,69,4863,70,4095,71,3327,72,2559,73,1791,74,767,75,255,76,255,77,255,78,255,79,255,80,255];
+
+/* ---------- interface ---------- */
+const css = `
+#mapa{position:relative;grid-row:2;min-height:0;overflow:hidden;background:linear-gradient(180deg,#7fa9c9 0%,#b7cfdf 38%,#d6e1e7 62%,#c9d6de 100%);color:#1d2327}
+#mapa canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+#mlab{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.ml{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:600 12px Barlow,system-ui,sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 6px rgba(0,0,0,.8);pointer-events:none}
+.ml.st{font-weight:500;color:#fff8e6;font-size:12px;letter-spacing:.2px}
+.ml.br{font:700 14px "Barlow Condensed",sans-serif;text-transform:uppercase;letter-spacing:1.5px;color:#fff;opacity:.92}
+.ml.city{font:700 20px "Barlow Condensed",sans-serif;color:#fff}
+.ml.poi{transform:translate(-7px,-50%);display:flex;align-items:center;gap:4px;pointer-events:auto;cursor:pointer}
+.ml.poi i{width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.6);flex:none}
+.ml.pin{transform:translate(-50%,-100%);font-size:0}
+.ml.pin b{display:block;width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#ea4335;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+.ml.pin.s b{background:#1a73e8}
+.mbox{position:absolute;background:#fff;color:#1d2327;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.28)}
+#msearch{left:12px;top:12px;width:min(400px,calc(100% - 24px));z-index:4;display:flex;align-items:center;padding:0 6px 0 14px;min-height:48px}
+#msearch input{flex:1;border:0;outline:0;font:16px Barlow,sans-serif;background:none;color:#1d2327;min-height:46px}
+#msearch button{background:none;border:0;min-width:40px;min-height:40px;font-size:18px;color:#5f6368;border-radius:50%}
+#msug{left:12px;top:64px;width:min(400px,calc(100% - 24px));z-index:5;max-height:min(60vh,420px);overflow:auto;padding:4px 0}
+#msug button{display:flex;gap:10px;width:100%;text-align:left;background:none;border:0;padding:9px 14px;min-height:48px;align-items:center;color:#1d2327}
+#msug button:hover,#msug button.on{background:#f1f3f4}
+#msug small{display:block;color:#5f6368;font-size:13px}
+#msug .ic{width:28px;height:28px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;font-size:13px}
+#mcard{left:12px;top:72px;width:min(400px,calc(100% - 24px));z-index:3;max-height:calc(100% - 160px);overflow:auto;padding:16px 16px 12px}
+#mcard h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:0 30px 2px 0;color:#1d2327}
+#mcard .sub{color:#5f6368;font-size:14px;margin:0 0 10px}
+#mcard .x{position:absolute;right:8px;top:8px;background:none;border:0;font-size:20px;min-width:40px;min-height:40px;color:#5f6368;border-radius:50%}
+#mcard .acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+#mcard .acts button{border:1px solid #dadce0;background:#fff;color:#1a73e8;border-radius:20px;padding:6px 14px;min-height:40px;font-weight:600}
+#mcard .acts button.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
+#mcard .row{display:flex;gap:10px;padding:7px 0;border-top:1px solid #eceff1;font-size:14px;align-items:baseline}
+#mcard .row span:first-child{color:#5f6368;min-width:92px}
+.fl{border-radius:10px;padding:10px 12px;margin:6px 0 4px;font-size:15px;line-height:1.35}
+.fl b{font-family:"Barlow Condensed",sans-serif;font-size:19px}
+.fl.ok{background:#e6f4ea;color:#14532d}.fl.at{background:#fef7e0;color:#7a4b00}.fl.bad{background:#fce8e6;color:#8c1d18}
+.fdays{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0}
+.fdays div{border-radius:8px;padding:6px 8px;font-size:13px;background:#f1f3f4;text-align:center}
+.fdays div b{display:block;font:700 16px "Barlow Condensed",sans-serif}
+.fdays .wet{background:#fce8e6;color:#8c1d18}.fdays .dry{background:#e6f4ea;color:#14532d}
+#mctrl{position:absolute;right:12px;top:12px;z-index:3;display:flex;flex-direction:column;gap:8px}
+#mctrl button,#mlayers button{background:#fff;border:0;min-width:44px;min-height:44px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:18px;color:#3c4043}
+#mctrl .grp{display:flex;flex-direction:column;border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+#mctrl .grp button{box-shadow:none;border-radius:0;border-bottom:1px solid #eee}
+#mcomp{font-size:20px!important}
+#mcomp i{display:inline-block;font-style:normal;line-height:0}
+#mlayers{position:absolute;right:66px;top:12px;z-index:4;padding:10px 12px;display:grid;gap:4px;font-size:14px;min-width:210px}
+#mlayers label{display:flex;gap:8px;align-items:center;min-height:32px;cursor:pointer}
+#mlayers h4{margin:2px 0 4px;font:700 15px "Barlow Condensed",sans-serif}
+#mlevel{left:12px;bottom:28px;z-index:3;padding:10px 12px;width:min(400px,calc(100% - 24px))}
+#mlevel .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#mlevel .top b{font:700 22px "Barlow Condensed",sans-serif}
+#mlevel .seg{display:flex;gap:4px;margin:6px 0}
+#mlevel .seg button{flex:1;border:1px solid #dadce0;background:#fff;border-radius:8px;min-height:36px;font-size:14px;color:#3c4043}
+#mlevel .seg button[aria-pressed=true]{background:#1a73e8;color:#fff;border-color:#1a73e8}
+#mlevel input{width:100%;accent-color:#1a73e8}
+#mlevel small{color:#5f6368;font-size:12px}
+#mchip{right:66px;top:12px;z-index:3;border:0;padding:0 14px;min-height:44px;font:600 14px Barlow,sans-serif;color:#1d2327;display:flex;align-items:center;gap:6px;cursor:pointer}
+#mchip i{font-style:normal;font-size:17px}
+#mbasin{right:12px;top:66px;z-index:5;width:min(560px,calc(100% - 24px));max-height:calc(100% - 90px);overflow:auto;padding:0 0 10px}
+#mbasin .hd{display:flex;align-items:center;padding:10px 8px 6px 14px}#mbasin .hd b{flex:1;font:700 18px "Barlow Condensed",sans-serif}
+#mbasin .hd button{background:none;border:0;font-size:18px;min-width:40px;min-height:40px;color:#5f6368;border-radius:50%}
+#mbasin .seg,#mlevel .seg{display:flex;gap:4px;margin:6px 0}#mbasin .seg{padding:0 12px}
+#mbasin .seg button{flex:1;border:1px solid #dadce0;background:#fff;border-radius:8px;min-height:36px;font-size:13px;color:#3c4043}
+#mbasin .seg button[aria-pressed=true]{background:#1a73e8;color:#fff;border-color:#1a73e8}
+#mbasin canvas{position:static;display:block;width:100%;height:auto;background:#26333a}
+#mbasin .bl{display:flex;flex-wrap:wrap;gap:4px 10px;padding:6px 12px 0;font-size:12px;color:#3c4043}#mbasin .bl i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+#mbasin .st{padding:6px 12px 0;font-size:13px;color:#3c4043}#mbasin .st table{width:100%;border-collapse:collapse}#mbasin .st td{padding:4px 0;border-top:1px solid #eceff1}#mbasin .st td.n{text-align:right;font-variant-numeric:tabular-nums}
+#msim{margin-top:6px;border-top:1px solid #eceff1;padding-top:6px}
+#msim .slab{font-size:13px;font-weight:600;color:#3c4043}#msim .hint{font-weight:400;color:#5f6368}
+#msim .chips{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;overflow-y:hidden;padding:6px 0 8px;scrollbar-width:thin}
+#msim .chips button{flex:none;border:1px solid #dadce0;background:#fff;border-radius:16px;min-height:34px;padding:0 12px;font-size:13px;color:#3c4043;white-space:nowrap}
+#msim .chips button[aria-pressed=true]{background:#e8f0fe;border-color:#1a73e8;color:#1a73e8;font-weight:600}
+#msim .row2{display:flex;justify-content:space-between;font-size:13px;color:#3c4043;margin-top:4px}#msim .row2 b{font:700 16px "Barlow Condensed",sans-serif}
+#msim input[type=range]{width:100%;accent-color:#1a73e8}
+#mlevel .seg.sm button{min-height:32px;font-size:12px}
+#msim .res{border-radius:10px;padding:8px 10px;margin:6px 0;font-size:13.5px;line-height:1.35;background:#f1f3f4}
+#msim .res b.big{display:block;font:700 19px "Barlow Condensed",sans-serif}
+#msim .res .k{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px}#msim .res .k span{background:#fff;border-radius:6px;padding:4px 6px;font-size:12px;text-align:center}#msim .res .k b{display:block;font:700 14px "Barlow Condensed",sans-serif}
+#msim .tl{display:flex;align-items:center;gap:8px}#msim .tl button{border:0;background:#1a73e8;color:#fff;border-radius:50%;min-width:38px;min-height:38px;font-size:14px}#msim .tl input{flex:1}#msim .tl span{font-size:13px;min-width:92px;text-align:right;color:#3c4043}
+#msc{position:static!important;display:block;width:100%!important;height:72px!important;margin-top:4px}
+#mlevel{max-height:calc(100% - 90px);overflow:auto}
+#mroute{left:12px;top:72px;width:min(400px,calc(100% - 24px));z-index:3;padding:14px 16px;max-height:calc(100% - 160px);overflow:auto}
+#mroute h3{margin:0 0 8px;font:700 21px "Barlow Condensed",sans-serif}
+#mroute .fld{display:flex;gap:6px;align-items:center;margin:4px 0}
+#mroute .fld i{width:12px;height:12px;border-radius:50%;flex:none}
+#mroute input[type=text]{flex:1;border:1px solid #dadce0;border-radius:8px;padding:8px 10px;min-height:40px;font:15px Barlow,sans-serif;color:#1d2327;background:#fff}
+#mroute .modes{display:flex;gap:6px;margin:8px 0}
+#mroute .modes button{flex:1;border:1px solid #dadce0;background:#fff;border-radius:18px;min-height:38px;color:#3c4043}
+#mroute .modes button[aria-pressed=true]{background:#e8f0fe;border-color:#1a73e8;color:#1a73e8;font-weight:600}
+#mroute label{display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0;min-height:32px}
+#mroute .res{margin-top:8px;font-size:14px}
+#mroute .res b.big{font:700 26px "Barlow Condensed",sans-serif;color:#188038}
+#mroute ol{padding-left:20px;margin:8px 0;font-size:14px}
+#mroute ol li{padding:3px 0}
+#mroute .warn{background:#fce8e6;color:#8c1d18;border-radius:8px;padding:8px 10px;margin-top:6px}
+#mrsug{position:absolute;z-index:6;left:28px;right:16px;max-height:240px;overflow:auto;padding:4px 0}
+#mrsug button{display:block;width:100%;text-align:left;background:none;border:0;padding:8px 12px;min-height:40px;color:#1d2327}
+#mrsug button:hover{background:#f1f3f4}
+#mstreet{left:50%;top:12px;transform:translateX(-50%);z-index:4;padding:6px 8px 6px 14px;display:flex;align-items:center;gap:10px}
+#mstreet b{font:700 16px "Barlow Condensed",sans-serif}
+#mstreet button{background:#1a73e8;color:#fff;border:0;border-radius:18px;min-height:38px;padding:0 14px;font-weight:600}
+#mapa .chev{position:absolute;z-index:3;background:none;border:0;padding:0;min-width:70px;min-height:70px;cursor:pointer;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
+#mapa .chev:hover svg path{fill:#d2e3fc}
+#mpad{position:absolute;right:16px;bottom:40px;z-index:4;display:grid;grid-template-columns:repeat(3,52px);gap:6px}
+#mpad button{min-height:52px;border-radius:12px;border:0;background:rgba(255,255,255,.92);font-size:20px;box-shadow:0 2px 8px rgba(0,0,0,.3);color:#3c4043}
+#mload{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;padding:16px 22px;text-align:center;min-width:240px}
+#mload b{font:700 20px "Barlow Condensed",sans-serif}
+#mload .bar{height:6px;background:#e8eaed;border-radius:3px;overflow:hidden;margin-top:10px}
+#mload .bar i{display:block;height:100%;width:0;background:#1a73e8;transition:width .2s}
+#mmsg{left:50%;bottom:120px;transform:translateX(-50%);z-index:6;padding:10px 16px;font-size:14px;max-width:min(520px,90%)}
+#mattr{position:absolute;left:12px;bottom:4px;font-size:10.5px;color:rgba(20,28,32,.78);z-index:2;max-width:calc(100% - 24px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 3px rgba(255,255,255,.9)}
+#mattr:hover{white-space:normal}
+body.mapa main.app,body.mapa #mtop{display:none!important}
+@media(max-width:900px){#mapa{height:calc(100dvh - var(--hh,120px));min-height:420px}body.mapa header p{display:none}#mlevel{bottom:22px;width:calc(100% - 24px);padding:8px 10px}#mlevel .seg button{font-size:13px;padding:0 2px}#mchip{right:auto;left:12px;top:68px}#mbasin{top:68px;left:12px;right:12px;width:auto;max-height:calc(100% - 300px)}#mlevel{max-height:62%}#mcard,#mroute{top:auto;bottom:0;left:0;width:100%;max-height:58%;border-radius:16px 16px 0 0;z-index:6}#mctrl{top:68px;bottom:auto}#mctrl .grp,#mtilt{display:none}#mlayers{right:66px;top:68px;bottom:auto}#mpad{bottom:150px}}
+`;
+const html = `
+<canvas id="mgl" tabindex="0" aria-label="Mapa 3D de Lajeado com prédios e imagem aérea"></canvas>
+<div id="mlab"></div>
+<div class="mbox" id="msearch" role="search"><input id="mq" type="search" placeholder="Pesquise rua, número, lugar ou bairro" aria-label="Pesquisar no mapa" autocomplete="off"><button id="mqx" aria-label="Limpar busca" hidden>✕</button><button id="mrbtn" aria-label="Rotas" title="Rotas">⤴</button></div>
+<div class="mbox" id="msug" hidden role="listbox"></div>
+<div class="mbox" id="mcard" hidden></div>
+<div class="mbox" id="mroute" hidden></div>
+<div id="mctrl">
+  <button id="mlay" aria-label="Camadas do mapa" title="Camadas">▦</button>
+  <button id="mbtnb" aria-label="Bacia: onde está chovendo" title="Bacia: onde chove" style="font-size:20px">🌧</button>
+  <div class="grp"><button id="mzin" aria-label="Aproximar">+</button><button id="mzout" aria-label="Afastar">−</button></div>
+  <button id="mcomp" aria-label="Apontar para o norte" title="Norte"><i><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2 L15 11 L7 11 Z" fill="#ea4335"/><path d="M11 20 L15 11 L7 11 Z" fill="#9aa0a6"/></svg></i></button>
+  <button id="mtilt" aria-label="Alternar vista 2D e 3D" title="2D / 3D" style="font-size:14px;font-weight:700">2D</button>
+  <button id="mhome" aria-label="Voltar ao centro de Lajeado" title="Centro">⌂</button>
+</div>
+<div class="mbox" id="mlayers" hidden>
+  <h4>Mostrar no mapa</h4>
+  <label><input type="checkbox" id="ly-b" checked> Prédios 3D</label>
+  <label><input type="checkbox" id="ly-t" checked> Árvores</label>
+  <label><input type="checkbox" id="ly-w" checked> Água do rio</label>
+  <label><input type="checkbox" id="ly-n" checked> Nomes de ruas</label>
+  <label><input type="checkbox" id="ly-p" checked> Comércios e serviços</label>
+  <label><input type="checkbox" id="ly-r" checked> Chuva caindo no mapa</label>
+</div>
+<div class="mbox" id="mlevel">
+  <div class="top"><span id="mlt2">Rio Taquari em Lajeado</span><b id="mlv">—</b></div>
+  <div class="seg" id="mlseg"><button data-v="0" aria-pressed="true">Agora</button><button data-v="3" aria-pressed="false">Em 3 dias</button><button data-v="6" aria-pressed="false">Em 6 dias</button><button data-v="sim" aria-pressed="false">Simular</button></div>
+  <small id="mlinfo">—</small>
+  <div id="msim" hidden>
+    <div class="slab">Onde chove <span class="hint">toque em uma ou mais cidades</span></div>
+    <div class="chips" id="mscity"></div>
+    <div class="row2"><label for="msmm">Quanto chove</label><b id="msmmv">120 mm</b></div>
+    <input type="range" id="msmm" min="10" max="400" step="10" value="120" aria-label="Quanto chove, em milímetros">
+    <div class="seg sm" id="msdur"><button data-v="6" aria-pressed="false">6 h</button><button data-v="12" aria-pressed="false">12 h</button><button data-v="24" aria-pressed="true">24 h</button><button data-v="48" aria-pressed="false">48 h</button><button data-v="72" aria-pressed="false">72 h</button></div>
+    <div class="row2"><label for="msh0">Rio no começo</label><b id="msh0v">13,0 m</b></div>
+    <input type="range" id="msh0" min="12.6" max="30" step="0.1" value="13" aria-label="Nível do rio no começo da chuva">
+    <div class="res" id="msres"></div>
+    <div class="tl"><button id="msplay" aria-label="Reproduzir a subida da água">▶</button><input type="range" id="mst" min="0" max="239" step="1" value="0" aria-label="Horas depois do início da chuva"><span id="mstl">0 h</span></div>
+    <canvas id="msc" width="720" height="150" aria-label="Gráfico do nível do rio em Lajeado na simulação"></canvas>
+  </div>
+</div>
+<button class="mbox" id="mchip" hidden aria-label="Abrir mapa da bacia com a chuva"></button>
+<div class="mbox" id="mbasin" hidden role="dialog" aria-label="Bacia do Taquari: onde chove">
+  <div class="hd"><b>Bacia do Taquari · onde chove</b><button id="mbx" aria-label="Fechar mapa da bacia">✕</button></div>
+  <div class="seg" id="mbseg"><button data-v="r" aria-pressed="true">Agora (radar)</button><button data-v="24" aria-pressed="false">Próximas 24 h</button><button data-v="72" aria-pressed="false">Próximos 3 dias</button></div>
+  <canvas id="mbc" width="1024" height="594" aria-label="Mapa da bacia com a chuva"></canvas>
+  <div class="bl" id="mbl"></div>
+  <div class="st" id="mbst"></div>
+</div>
+<div class="mbox" id="mstreet" hidden><b id="mstn">Nível da rua</b><button id="mstx">Sair</button></div>
+<div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
+<div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
+<div class="mbox" id="mmsg" hidden></div>
+<div id="mattr">Imagem: Esri, Vantor (set/2025) · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+`;
+
+let built = false, active = false;
+let R, scene, cam, META, DEM, GA, GB, Gthr, Grel, SEARCH = null, ROADS = null, LIVE = null;
+const tiles = new Map(), blocks = new Map();
+let farTex = null, level = 13, levelMode = '0', waterOn = true;
+const texLoader = new THREE.TextureLoader();
+
+function boot() {
+  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  const sec = document.createElement('section'); sec.id = 'mapa'; sec.hidden = true; sec.innerHTML = html;
+  document.querySelector('.shell').appendChild(sec);
+  const btn = document.createElement('button'); btn.setAttribute('role', 'tab'); btn.id = 't-mapa'; btn.setAttribute('aria-selected', 'false'); btn.textContent = 'Mapa';
+  const nav = document.querySelector('header nav'); nav.insertBefore(btn, nav.firstChild);
+  btn.addEventListener('click', open);
+  ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id).addEventListener('click', close));
+  const hd = window.claude?.hot?.data; if (!hd || hd.mapa !== false) setTimeout(open, 30);
+}
+function setHH() { const h = document.querySelector('header').offsetHeight; document.documentElement.style.setProperty('--hh', h + 'px'); }
+function open() {
+  document.body.classList.add('mapa'); $('mapa').hidden = false; setHH(); active = true;
+  ['t-prev', 't-sim', 't-metodo'].forEach(id => $(id).setAttribute('aria-selected', 'false')); $('t-mapa').setAttribute('aria-selected', 'true');
+  if (!built) { built = true; init().catch(e => { console.error(e); $('mlt').textContent = 'Não foi possível montar o mapa. Recarregue a página.'; }); }
+  else { resize(); last = performance.now(); requestAnimationFrame(loop); }
+  window.TAQ_MAPA_OPEN = true;
+}
+function close() {
+  if (!active) return; active = false; document.body.classList.remove('mapa'); $('mapa').hidden = true; $('t-mapa').setAttribute('aria-selected', 'false'); window.TAQ_MAPA_OPEN = false;
+  if (street) exitStreet();
+}
+
+/* ---------- utilidades de dados ---------- */
+const loadJSON = f => fetch(f).then(r => { if (!r.ok) throw new Error(f); return r.json(); });
+const loadImg = f => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(f)); im.src = f; });
+function px(im) { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height).data; }
+function prog(f, t) { $('mlb').style.width = Math.round(f * 100) + '%'; if (t) $('mlt').textContent = t; }
+let G = null; // grade do relevo
+function gij(x, z) { return [(x - G.x0) / G.px - 0.5, (z - G.z0) / G.px - 0.5]; }
+function sampleGrid(A, x, z) {
+  let [u, v] = gij(x, z); u = cl(u, 0, G.W - 1.001); v = cl(v, 0, G.H - 1.001);
+  const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, k = j * G.W + i;
+  return (A[k] * (1 - fu) + A[k + 1] * fu) * (1 - fv) + (A[k + G.W] * (1 - fu) + A[k + G.W + 1] * fu) * fv;
+}
+const hAt = (x, z) => sampleGrid(DEM, x, z);
+function thrAt(x, z) { let [u, v] = gij(x, z); const k = cl(Math.round(v), 0, G.H - 1) * G.W + cl(Math.round(u), 0, G.W - 1); return Gthr[k]; }
+function relAt(x, z) { let [u, v] = gij(x, z); const k = cl(Math.round(v), 0, G.H - 1) * G.W + cl(Math.round(u), 0, G.W - 1); return Grel[k]; }
+function inDomain(x, z) { return x > G.x0 + 40 && z > G.z0 + 40 && x < G.x0 + G.W * G.px - 40 && z < G.z0 + G.H * G.px - 40; }
+const ll2m = (lon, lat) => { const N = 2 ** 18 * 256, X = (lon + 180) / 360 * N, Y = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * N; return [(X - X0m) * META.mpp, (Y - Y0m) * META.mpp]; };
+let X0m = 0, Y0m = 0;
+
+/* ---------- shaders ---------- */
+const FOGF = `float fogF(float d){ return 1.0-exp(-fogD*fogD*d*d); }`;
+const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW;
+void main(){ vUv=rect.xy+loc*rect.zw; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF}
+float th(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float tn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(th(i),th(i+vec2(1,0)),f.x),mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x),f.y);}
+void main(){ vec3 c=texture2D(tex,vUv).rgb; c=pow(c,vec3(.88))*1.04; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } float d=dot(normalize(vN),sun); c*=.9+.22*d; c*=1.-.22*wet; gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
+const roofVS = `attribute float aP; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW;
+void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec2 l=(w.xz-org)/T; vUv=rect.xy+l*rect.zw; vN=normal; vP=aP; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const roofFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF}
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){ vec3 c=texture2D(tex,clamp(vUv,0.001,.999)).rgb; c=pow(c,vec3(.95))*1.08;
+ if(vP>.5){ float n=h(floor(vW.xz*1.3))*.06; vec3 con=vec3(.6,.6,.57)+n; c=mix(con,c,.12); }
+ vec3 nn=normalize(vN); float d=max(dot(nn,sun),0.); float flat_=step(.97,nn.y); c*= flat_>.5? (.92+.12*d) : (.62+.55*d); c*=1.-.25*wet;
+ gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
+const wallVS = `attribute vec4 aW; attribute vec2 aB; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp;
+void main(){ vW4=aW; vB=aB; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vWp=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const wallFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF}
+vec3 pal(float i){ if(i<.5)return vec3(.93,.91,.87); if(i<1.5)return vec3(.91,.86,.75); if(i<2.5)return vec3(.80,.80,.78); if(i<3.5)return vec3(.85,.78,.64);
+ if(i<4.5)return vec3(.92,.85,.58); if(i<5.5)return vec3(.80,.53,.38); if(i<6.5)return vec3(.88,.66,.55); if(i<7.5)return vec3(.67,.77,.83);
+ if(i<8.5)return vec3(.63,.65,.66); if(i<9.5)return vec3(.73,.71,.67); if(i<10.5)return vec3(.73,.82,.71); return vec3(.65,.38,.29); }
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){ float u=vW4.x, v=vW4.y, ci=floor(vW4.z+.5), fl=max(floor(vW4.w+.5),1.), H=vB.x, kb=floor(vB.y+.5), kind=mod(kb,2.), sty=floor(kb/2.+.01); vec3 base=pal(ci);
+ float fh=clamp(H/fl,2.6,4.2); float fv=fract(v/fh); float fi=floor(v/fh);
+ bool tall=kind>.5; float sx= tall?(sty>2.5?1.6:2.7):3.4; float cu=floor(u/sx); float fu=fract(u/sx);
+ vec3 c=base*(.95+.08*h(vec2(floor(u*.5),floor(v*.5)))); float glass=0.;
+ bool roofband= v>H-.45; float rnd=h(vec2(cu,fi)+ci*7.); float far_=smoothstep(380.,1500.,vD);
+ vec3 nn=normalize(vN); vec3 vd=normalize(cam-vWp); float fr=pow(1.-max(dot(nn,vd),0.),3.);
+ vec3 sky=mix(vec3(.55,.66,.75),vec3(.86,.92,.97),fr); vec3 gl=mix(vec3(.16,.2,.24),sky,.3+.55*fr);
+ if(!roofband && v>.35){
+  if(!tall){ bool w=fv>.33&&fv<.84&&fu>.22&&fu<.78&&rnd>.3; if(w) glass=1.; if(fi<.5&&rnd>.86&&fv<.84&&fu>.32&&fu<.68){ c=vec3(.36,.27,.2); glass=0.; } }
+  else if(fi<.5){ if(fv>.06&&fv<.8&&fu>.04&&fu<.96) glass=1.; }
+  else if(sty<.5){ if(fv>.32&&fv<.86&&fu>.2&&fu<.8) glass=1.; if(fv<.06) c*=.85; }
+  else if(sty<1.5){ if(fv>.36&&fv<.84&&(fract(u/1.5)>.06||vD>160.)) glass=1.; }
+  else if(sty<2.5){ if(fv<.16){ c=vec3(.93,.92,.89); } else if(fv<.24){ c=vec3(.55,.57,.58); } else if(fu>.08&&fu<.92) { glass=1.; gl*=.78; } }
+  else { glass=1.; gl=mix(vec3(.22,.33,.36),sky,.25+.6*fr); if(vD<220.&&(fract(u/1.6)<.05||fv<.05)) { glass=0.; c=vec3(.55,.57,.6); } }
+ }
+ if(roofband) c=base*1.05;
+ if(glass>.5){ if(rnd>.94) gl=vec3(.6,.56,.48); c=mix(gl,base*.82,far_); }
+ float d=max(dot(nn,sun),0.); float sh=.6+.48*d; float ao=mix(.6,1.,smoothstep(0.,2.8,v));
+ c*=(glass>.5? mix(.88+.18*d,sh,far_) : sh)*ao; c*=1.-.2*wet;
+ gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
+const waterVS = `attribute float aE; attribute float aT; attribute float aR; uniform float level; varying float vDep; varying float vK; varying vec3 vW; varying float vD;
+void main(){ float dep=level-aR; vK=(level>=aT && dep>0.)?1.:0.; float y=vK>.5? aE+dep : aE-3.; vDep=dep; vec3 p=position; p.y=y+.15; vec4 w=modelMatrix*vec4(p,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const waterFS = `uniform float time; uniform vec3 sun; uniform vec3 cam; uniform vec3 fogC; uniform float fogD; varying float vDep; varying float vK; varying vec3 vW; varying float vD; ${FOGF}
+float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float no(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
+void main(){ if(vK<.5) discard; vec2 q=vW.xz*.08; float t=time; float n1=no(q+vec2(t*.3,t*.5)),n2=no(q*2.3-vec2(t*.6,t*.15)),n3=no(q*4.+vec2(t,-t*.8));
+ float fd=smoothstep(900.,120.,vD); vec3 n=normalize(vec3(((n1-.5)*.35+(n3-.5)*.12)*fd,1.,((n2-.5)*.35+(n3-.5)*.12)*fd));
+ vec3 c=mix(vec3(.60,.49,.34),vec3(.36,.27,.17),clamp(vDep/4.,0.,1.)); vec3 v=normalize(cam-vW); vec3 hv=normalize(v+sun);
+ float sp=pow(max(dot(n,hv),0.),90.)*.5; float fr=pow(1.-max(dot(n,v),0.),4.); vec3 sky=vec3(.78,.85,.9);
+ c=mix(c*(.8+.3*max(dot(n,sun),0.)),sky,fr*.5)+sp; float foam=smoothstep(.25,0.,vDep)*(.5+.5*n1); c=mix(c,vec3(.74,.66,.54),foam*.35);
+ gl_FragColor=vec4(mix(c,fogC,fogF(vD)),clamp(.55+vDep*.3,0.,.93)); }`;
+
+const common = () => ({ sun: { value: SUN }, fogC: { value: FOGC }, fogD: { value: FOGD }, wet: { value: 0 } });
+let wallMat, waterMat, treeMatC, treeMatT, CROWN, TRUNK;
+
+/* ---------- inicialização ---------- */
+async function init() {
+  prog(.05, 'Relevo e imagem aérea…');
+  const [meta, imD, imA, imB, far] = await Promise.all([loadJSON('m_meta.json'), loadImg('m_dem.webp'), loadImg('city_a.webp'), loadImg('city_b.webp'), loadImg('mt_far.webp')]);
+  META = meta; G = meta.grid; const N18 = 2 ** 18 * 256; X0m = (meta.lon0 + 180) / 360 * N18; Y0m = (1 - Math.asinh(Math.tan(meta.lat0 * Math.PI / 180)) / Math.PI) / 2 * N18;
+  prog(.3, 'Preparando o terreno…');
+  const n = G.W * G.H, d = px(imD), a = px(imA), b = px(imB);
+  DEM = new Float32Array(n); Gthr = new Float32Array(n); Grel = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const j = i * 4; DEM[i] = (d[j] * 256 + d[j + 1]) / 50 - 20; const CE = (a[j] * 256 + a[j + 1]) / 50 - 20; Gthr[i] = (b[j] * 256 + b[j + 1]) / 50; Grel[i] = CE - (b[j + 2] - 128) / 20; }
+  // renderizador
+  const canvas = $('mgl');
+  R = new THREE.WebGLRenderer({ canvas, antialias: !LOW, alpha: true, powerPreference: 'high-performance' });
+  R.setPixelRatio(Math.min(LOW ? 1.5 : 2, devicePixelRatio || 1)); R.setClearColor(0x000000, 0);
+  scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(FOGC, FOGD);
+  cam = new THREE.PerspectiveCamera(45, 1, 1, 60000);
+  setupNav(canvas); applyView();
+  scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x5a5040, .78)); const dl = new THREE.DirectionalLight(0xffffff, .75); dl.position.copy(SUN).multiplyScalar(1000); scene.add(dl);
+  farTex = mkTex(far);
+  wallMat = new THREE.ShaderMaterial({ vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), cam: { value: new THREE.Vector3() } } });
+  waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
+  treeMatC = new THREE.MeshLambertMaterial({ color: 0xffffff }); treeMatT = new THREE.MeshLambertMaterial({ color: 0x6b5440 }); CROWN = new THREE.IcosahedronGeometry(1, 0); TRUNK = new THREE.CylinderGeometry(.13, .2, 1, 5);
+  buildTiles();
+  prog(.55, 'Prédios e árvores do centro…');
+  window.addEventListener('resize', () => { if (active) { setHH(); resize(); } });
+  new ResizeObserver(() => active && resize()).observe($('mapa'));
+  resize(); wire();
+  fetch('live.json').then(r => r.ok ? r.json() : null).then(l => { LIVE = l; setLevelMode('0'); initRain(); }).catch(() => { setLevelMode('0'); showChip(); });
+  updateLOD(true);
+  await ensureBlocksNear(true);
+  prog(1, 'Pronto'); setTimeout(() => $('mload').hidden = true, 250);
+  last = performance.now(); requestAnimationFrame(loop);
+  setTimeout(() => loadJSON('m_search.json').then(s => { SEARCH = s; buildIndex(); }).catch(() => { $('mq').placeholder = 'Busca indisponível'; }), 400);
+}
+function mkTex(im, rgb = true) { const t = new THREE.Texture(im); t.flipY = false; if (rgb) t.format = THREE.RGBFormat; t.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); t.minFilter = THREE.LinearMipMapLinearFilter; t.needsUpdate = true; return t; }
+function resize() { if (!R) return; const r = $('mapa').getBoundingClientRect(); R.setSize(r.width, r.height, false); cam.aspect = r.width / Math.max(1, r.height); cam.updateProjectionMatrix(); }
+
+/* ---------- navegação estilo Google Maps ----------
+   arrastar = mover (o ponto sob o dedo/mouse acompanha), roda/pinça = zoom em direção ao cursor,
+   botão direito, Ctrl+arrastar ou dois dedos girando = girar, Shift+arrastar ou dois dedos para cima/baixo = inclinar,
+   duplo clique/toque = aproximar, inércia ao soltar, setas e +/− no teclado */
+const V = { tx: -200, tz: 150, ty: 30, dist: 2600, head: .35, tilt: .78 };
+const Vg = { ...V };
+let anim = null, dirty = true, interacting = 0;
+const ctl = { target: new THREE.Vector3(), enabled: true, minDistance: 30, maxDistance: 26000, update: applyView };
+const TMAX = 1.22;
+function applyView() {
+  const g = hAt(V.tx, V.tz); V.ty += (g - V.ty) * (Math.abs(g - V.ty) > 60 ? 1 : .25);
+  const st = Math.sin(V.tilt), ct = Math.cos(V.tilt);
+  cam.position.set(V.tx + V.dist * st * Math.sin(V.head), V.ty + V.dist * ct, V.tz + V.dist * st * Math.cos(V.head));
+  const floor = hAt(cam.position.x, cam.position.z) + 6; if (cam.position.y < floor) cam.position.y = floor;
+  ctl.target.set(V.tx, V.ty, V.tz); cam.up.set(0, 1, 0);
+  if (V.tilt < .02) { cam.up.set(-Math.sin(V.head), 0, -Math.cos(V.head)); }
+  cam.lookAt(ctl.target);
+  cam.near = cl(V.dist / 400, .8, 20); cam.far = Math.max(9000, V.dist * 10); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  $('mcomp').firstChild.style.transform = `rotate(${V.head}rad)`;
+}
+const sync = () => { Object.assign(Vg, { tx: V.tx, tz: V.tz, dist: V.dist, head: V.head, tilt: V.tilt }); };
+const groundRay = new THREE.Raycaster(), gp = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), gv = new THREE.Vector2(), gout = new THREE.Vector3();
+function groundAt(cx, cy) { const r = $('mgl').getBoundingClientRect(); gv.set((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1); groundRay.setFromCamera(gv, cam); gp.constant = -V.ty; const p = groundRay.ray.intersectPlane(gp, gout); if (!p) return null; if (p.distanceTo(cam.position) > V.dist * 8) return null; return p.clone(); }
+function zoomAt(cx, cy, f, smooth = true) {
+  const base = smooth ? Vg : V; const P = cx == null ? null : groundAt(cx, cy);
+  const nd = cl(base.dist * f, ctl.minDistance, ctl.maxDistance), k = nd / base.dist;
+  if (P) { base.tx = P.x + (base.tx - P.x) * k; base.tz = P.z + (base.tz - P.z) * k; }
+  base.dist = nd; if (!smooth) sync(); anim = null; dirty = true;
+}
+function animTo(to, dur) {
+  const from = { tx: V.tx, tz: V.tz, dist: V.dist, head: V.head, tilt: V.tilt };
+  let dh = (to.head ?? from.head) - from.head; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  const T = { tx: to.tx ?? from.tx, tz: to.tz ?? from.tz, dist: to.dist ?? from.dist, head: from.head + dh, tilt: to.tilt ?? from.tilt };
+  const travel = Math.hypot(T.tx - from.tx, T.tz - from.tz); const peak = Math.max(from.dist, T.dist, travel * .9);
+  anim = { from, to: T, k: 0, dur: dur || cl(.7 + travel / 4000, .8, 2.2), peak: peak > Math.max(from.dist, T.dist) * 1.15 ? peak : 0 }; dirty = true;
+}
+function stepNav(dt) {
+  if (anim) {
+    anim.k = Math.min(1, anim.k + dt / anim.dur); const e = anim.k < .5 ? 4 * anim.k ** 3 : 1 - (-2 * anim.k + 2) ** 3 / 2; const a = anim.from, b = anim.to;
+    V.tx = a.tx + (b.tx - a.tx) * e; V.tz = a.tz + (b.tz - a.tz) * e; V.head = a.head + (b.head - a.head) * e; V.tilt = a.tilt + (b.tilt - a.tilt) * e;
+    const ld = Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * e; V.dist = Math.exp(ld) + (anim.peak ? (anim.peak - Math.exp(ld)) * Math.sin(Math.PI * e) * .8 : 0);
+    if (anim.k >= 1) { anim = null; sync(); } dirty = true; applyView(); return;
+  }
+  const k = 1 - Math.exp(-dt * 12); let moved = false;
+  if (inertia && !interacting) { V.tx += inertia.vx * dt; V.tz += inertia.vz * dt; Vg.tx = V.tx; Vg.tz = V.tz; const f = Math.exp(-dt * 3.2); inertia.vx *= f; inertia.vz *= f; if (Math.hypot(inertia.vx, inertia.vz) < V.dist * .01) inertia = null; moved = true; }
+  for (const key of ['tx', 'tz', 'dist', 'head', 'tilt']) { const d = Vg[key] - V[key]; if (Math.abs(d) > (key === 'dist' ? V.dist * 1e-4 : key === 'tx' || key === 'tz' ? .01 : 1e-4)) { V[key] += d * k; moved = true; } else V[key] = Vg[key]; }
+  if (moved) dirty = true; applyView();
+}
+let inertia = null; const ptrs = new Map(); let gest = null, track = [];
+function setupNav(cv) {
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => { if (street || !ctl.enabled) return; e.preventDefault(); const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY; zoomAt(e.clientX, e.clientY, Math.exp(cl(dy, -250, 250) * .0022)); inertia = null; }, { passive: false });
+  cv.addEventListener('pointerdown', e => {
+    if (street || !ctl.enabled) return; cv.setPointerCapture(e.pointerId); cv.focus({ preventScroll: true }); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); anim = null; inertia = null; interacting++; sync();
+    if (ptrs.size === 1) { const mode = e.button === 2 || e.ctrlKey || e.metaKey ? 'rot' : e.shiftKey ? 'tilt' : 'pan'; gest = { mode, x: e.clientX, y: e.clientY, P: mode === 'pan' ? groundAt(e.clientX, e.clientY) : null }; track = [[performance.now(), V.tx, V.tz]]; }
+    else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gest = { mode: 'two', d: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, P: groundAt((a.x + b.x) / 2, (a.y + b.y) / 2), sub: null, acc: 0 }; }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId) || street) return; const p = ptrs.get(e.pointerId); const ox = p.x, oy = p.y; p.x = e.clientX; p.y = e.clientY; if (!gest) return;
+    if (gest.mode === 'pan' && ptrs.size === 1) { if (!gest.P) { gest.P = groundAt(p.x, p.y); return; } const Q = groundAt(p.x, p.y); if (Q) { V.tx += gest.P.x - Q.x; V.tz += gest.P.z - Q.z; sync(); applyView(); track.push([performance.now(), V.tx, V.tz]); if (track.length > 6) track.shift(); } }
+    else if ((gest.mode === 'rot' || gest.mode === 'tilt') && ptrs.size === 1) { const dx = p.x - ox, dy = p.y - oy; if (gest.mode === 'rot') { V.head -= dx * .006; V.tilt = cl(V.tilt + dy * .005, 0, TMAX); } else V.tilt = cl(V.tilt + dy * .005, 0, TMAX); sync(); applyView(); }
+    else if (gest.mode === 'two' && ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()]; const d = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const dmy = my - gest.my, dd = d - gest.d, horiz = Math.abs(Math.sin(ang)) < .5;
+      if (!gest.sub) { gest.acc += Math.abs(dmy); if (gest.acc > 12) gest.sub = horiz && Math.abs(dd) < 10 && Math.abs(dmy) > Math.abs(dd) ? 'tilt' : 'zr'; }
+      if (gest.sub === 'tilt') { V.tilt = cl(V.tilt - dmy * .006, 0, TMAX); }
+      else { zoomAt(mx, my, gest.d / Math.max(20, d), false); let da = ang - gest.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); V.head -= da;
+        const Q = groundAt(mx, my); if (gest.P && Q) { V.tx += gest.P.x - Q.x; V.tz += gest.P.z - Q.z; } }
+      sync(); applyView(); Object.assign(gest, { d, ang, mx, my });
+    }
+  });
+  const up = e => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId); interacting = Math.max(0, interacting - 1);
+    if (gest && gest.mode === 'pan' && ptrs.size === 0 && track.length > 2) { const a = track[0], b = track[track.length - 1], t = (b[0] - a[0]) / 1000; if (t > 0 && performance.now() - b[0] < 80) { inertia = { vx: (b[1] - a[1]) / t, vz: (b[2] - a[2]) / t }; } }
+    if (ptrs.size === 1) { const [q] = [...ptrs.values()]; gest = { mode: 'pan', x: q.x, y: q.y, P: groundAt(q.x, q.y) }; track = []; } else if (!ptrs.size) gest = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('dblclick', e => { if (street) return; const P = groundAt(e.clientX, e.clientY); if (!P) return; animTo({ tx: V.tx + (P.x - V.tx) * .5, tz: V.tz + (P.z - V.tz) * .5, dist: Math.max(ctl.minDistance, V.dist * .5) }, .55); });
+  addEventListener('keydown', e => {
+    if (!active || street || e.target.tagName === 'INPUT') return; const k = e.key, s = V.dist * .25; let hit = true;
+    const fx = -Math.sin(V.head), fz = -Math.cos(V.head);
+    if (e.shiftKey && k === 'ArrowLeft') Vg.head += .25; else if (e.shiftKey && k === 'ArrowRight') Vg.head -= .25; else if (e.shiftKey && k === 'ArrowUp') Vg.tilt = cl(Vg.tilt + .15, 0, TMAX); else if (e.shiftKey && k === 'ArrowDown') Vg.tilt = cl(Vg.tilt - .15, 0, TMAX);
+    else if (k === 'ArrowUp') { Vg.tx += fx * s; Vg.tz += fz * s; } else if (k === 'ArrowDown') { Vg.tx -= fx * s; Vg.tz -= fz * s; } else if (k === 'ArrowLeft') { Vg.tx += fz * s; Vg.tz -= fx * s; } else if (k === 'ArrowRight') { Vg.tx -= fz * s; Vg.tz += fx * s; }
+    else if (k === '+' || k === '=') zoomAt(null, null, .6); else if (k === '-' || k === '_') zoomAt(null, null, 1.6); else hit = false;
+    if (hit) { e.preventDefault(); anim = null; dirty = true; }
+  });
+}
+
+/* ---------- terreno em ladrilhos (~1 km) com 3 níveis de imagem ---------- */
+function farRect(tx, tz) { const W = G.W * G.px, H = G.H * G.px; return new THREE.Vector4((tx - G.x0) / W, (tz - G.z0) / H, META.tile / W, META.tile / H); }
+function buildTiles() {
+  const T = META.tile, [i0, i1, j0, j1] = META.tiles, NV = LOW ? 17 : 33;
+  for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
+    const tx = META.mx + i * T, tz = META.mz + j * T;
+    if (tx + T < G.x0 || tz + T < G.z0 || tx > G.x0 + G.W * G.px || tz > G.z0 + G.H * G.px) continue;
+    const pos = new Float32Array(NV * NV * 3), loc = new Float32Array(NV * NV * 2);
+    for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) { const k = b * NV + a, x = tx + a / (NV - 1) * T, z = tz + b / (NV - 1) * T; pos[k * 3] = x; pos[k * 3 + 1] = hAt(x, z); pos[k * 3 + 2] = z; loc[k * 2] = a / (NV - 1); loc[k * 2 + 1] = b / (NV - 1); }
+    const idx = []; for (let b = 0; b < NV - 1; b++) for (let a = 0; a < NV - 1; a++) { const p = b * NV + a; idx.push(p, p + NV, p + 1, p + 1, p + NV, p + NV + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('loc', new THREE.BufferAttribute(loc, 2)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
+    const u = { ...common(), tex: { value: farTex }, rect: { value: farRect(tx, tz) } };
+    const m = new THREE.ShaderMaterial({ vertexShader: terrVS, fragmentShader: terrFS, uniforms: u });
+    const mesh = new THREE.Mesh(g, m); scene.add(mesh);
+    const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3], water: null };
+    tiles.set(i + ',' + j, t); buildWater(t);
+  }
+}
+function buildWater(t) {
+  const T = META.tile, NV = LOW ? 33 : 65; let any = false;
+  const pos = new Float32Array(NV * NV * 3), aE = new Float32Array(NV * NV), aT = new Float32Array(NV * NV), aR = new Float32Array(NV * NV);
+  for (let b = 0; b < NV; b++) for (let a = 0; a < NV; a++) { const k = b * NV + a, x = t.tx + a / (NV - 1) * T, z = t.tz + b / (NV - 1) * T; pos[k * 3] = x; pos[k * 3 + 2] = z; aE[k] = hAt(x, z); aT[k] = thrAt(x, z); aR[k] = relAt(x, z); if (aT[k] < 34) any = true; }
+  if (!any) return; let mt = 99; for (let k = 0; k < aT.length; k++) if (aT[k] < mt) mt = aT[k]; t.minThr = mt;
+  const idx = []; for (let b = 0; b < NV - 1; b++) for (let a = 0; a < NV - 1; a++) { const p = b * NV + a; idx.push(p, p + NV, p + 1, p + 1, p + NV, p + NV + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aE', new THREE.BufferAttribute(aE, 1)); g.setAttribute('aT', new THREE.BufferAttribute(aT, 1)); g.setAttribute('aR', new THREE.BufferAttribute(aR, 1)); g.setIndex(idx);
+  const w = new THREE.Mesh(g, waterMat); w.frustumCulled = false; w.renderOrder = 3; w.visible = false; scene.add(w); t.water = w;
+}
+const cache18 = new Map(), cache16 = new Map(); const MAX18 = LOW ? 5 : 12, MAX16 = LOW ? 4 : 9, D16 = LOW ? 3500 : 6500;
+function tex18(i, j) {
+  const k = i + ',' + j; let e = cache18.get(k);
+  if (!e) { e = { tex: null, used: 0, loading: true }; cache18.set(k, e); loadImg(`mt18_${i}_${j}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; e.fail = true; }); }
+  e.used = performance.now(); return e.tex;
+}
+function tex16(bi, bj) {
+  const k = bi + ',' + bj; let e = cache16.get(k);
+  if (e) e.used = performance.now(); if (!e) { e = { tex: null, loading: true, used: performance.now() }; cache16.set(k, e); loadImg(`mt16_${bi}_${bj}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; }); }
+  return e.tex;
+}
+let pendingRefresh = false; function refreshTiles() { pendingRefresh = true; dirty = true; }
+function applyTile(t) {
+  const bi = Math.floor(t.i / 4), bj = Math.floor(t.j / 4);
+  if (t.want >= 2 && t.in18) { const tx = tex18(t.i, t.j); if (tx) { if (t.u.tex.value !== tx) { t.u.tex.value = tx; t.u.rect.value.set(0, 0, 1, 1); } t.lvl = 2; return; } }
+  if (t.want >= 1) { const tx = tex16(bi, bj); if (tx) { if (t.u.tex.value !== tx) { t.u.tex.value = tx; t.u.rect.value.set((t.i - bi * 4) / 4, (t.j - bj * 4) / 4, .25, .25); } t.lvl = 1; return; } }
+  if (t.u.tex.value !== farTex) { t.u.tex.value = farTex; t.u.rect.value.copy(farRect(t.tx, t.tz)); } t.lvl = 0;
+}
+const tv = new THREE.Vector3();
+function tileDist(t) { const T = META.tile, p = cam.position; const dx = Math.max(t.tx - p.x, 0, p.x - (t.tx + T)), dz = Math.max(t.tz - p.z, 0, p.z - (t.tz + T)); const dy = Math.max(0, p.y - hAt(cl(p.x, t.tx, t.tx + T), cl(p.z, t.tz, t.tz + T))); return Math.hypot(dx, dz, dy); }
+const frustum = new THREE.Frustum(), pm = new THREE.Matrix4(), tmpS = new THREE.Sphere();
+function updateLOD(force) {
+  pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); frustum.setFromProjectionMatrix(pm);
+  const want18 = [];
+  for (const t of tiles.values()) {
+    const d = tileDist(t), bs = t.mesh.geometry.boundingSphere; tmpS.copy(bs); tmpS.radius += 120; const vis = frustum.intersectsSphere(tmpS); t.d = d; t.vis = vis;
+    if (t.water) t.water.visible = waterOn && vis && level >= t.minThr - .05;
+    let w = d < D16 ? 1 : 0; if (t.in18 && d < (LOW ? 1100 : 1700) && vis) { w = 2; want18.push([d, t]); }
+    t.want = w;
+  }
+  want18.sort((a, b) => a[0] - b[0]); for (let k = MAX18; k < want18.length; k++) want18[k][1].want = 1;
+  for (const t of tiles.values()) applyTile(t);
+  applyLayerVis(); if (META && tiles.size) roadsNear();
+  // libera texturas antigas
+  if (cache16.size > MAX16) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 1).map(t => t.u.tex.value)); const old = [...cache16.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cache16.size > MAX16 && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cache16.delete(k); } }
+  if (cache18.size > MAX18 + 2) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 2).map(t => t.u.tex.value)); const old = [...cache18.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cache18.size > MAX18 + 2 && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cache18.delete(k); } }
+}
+
+
+/* ---------- ruas: asfalto, faixas e meio-fio vistos de perto (sobre a foto aérea real) ---------- */
+const roadVS = `attribute vec4 aR; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec4 vR; varying float vD; varying vec3 vW;
+void main(){ vR=aR; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const roadFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vD; varying vec3 vW; ${FOGF}
+float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
+void main(){ float fade=smoothstep(1300.,450.,vD); if(fade<.01) discard;
+ float kind=vR.z, halfW=vR.w>0.?abs(vR.w):3.; float ac=vR.x*halfW, al=vR.y; float len=1e5;
+ vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb; float g=dot(img,vec3(.3,.59,.11));
+ vec3 asf=vec3(.25,.255,.26)*(.88+.24*nz(mod(vW.xz,500.)*3.))*(1.-.35*wet);
+ vec3 c=mix(mix(img,vec3(g),.45)*.85,asf,kind>=30.?.55:.3);
+ float mk=0.; vec3 mc=vec3(.95);
+ float near=smoothstep(420.,120.,vD);
+ if(near>0.){
+  if(kind>=40.){ float d1=abs(abs(ac)-.16); if(d1<.07){ mk=1.; mc=vec3(.95,.78,.18);} if(kind>=45.&&abs(abs(ac)-(halfW-.45))<.08) mk=1.; }
+  else if(kind>=30.&&halfW>=3.4){ if(abs(ac)<.07&&fract(al/7.)<.45) mk=1.; }
+  if(abs(ac)>halfW-.2) { c=mix(c,vec3(.62,.61,.58),.8); }
+ }
+ c=mix(c,mc,mk*near*.9);
+ gl_FragColor=vec4(mix(c,fogC,fogF(vD)),fade*(abs(ac)>halfW-.05?.0:1.)); }`;
+let roadsReq = false; const roadTiles = new Map(); let roadMat0 = null;
+const RW = sp => sp >= 70 ? 6.5 : sp >= 55 ? 5.5 : sp >= 45 ? 5 : sp >= 40 ? 4.5 : sp >= 30 ? 3.6 : sp >= 25 ? 3 : sp >= 15 ? 2.4 : 0;
+function tY(x, z) { // altura igual à da malha do terreno (que é mais grossa que o relevo)
+  const T = META.tile, NV = LOW ? 17 : 33, st = T / (NV - 1); const i = Math.floor((x - META.mx) / T), j = Math.floor((z - META.mz) / T); const tx = META.mx + i * T, tz = META.mz + j * T;
+  const u = (x - tx) / st, v = (z - tz) / st, a = Math.floor(u), b = Math.floor(v), fu = u - a, fv = v - b; const X = c => tx + c * st, Z = c => tz + c * st;
+  const h00 = hAt(X(a), Z(b)), h10 = hAt(X(a + 1), Z(b)), h01 = hAt(X(a), Z(b + 1)), h11 = hAt(X(a + 1), Z(b + 1)); return (h00 * (1 - fu) + h10 * fu) * (1 - fv) + (h01 * (1 - fu) + h11 * fu) * fv;
+}
+let roadQueue = [], roadBusy = false;
+function roadsNear() {
+  if (!ROADS) { if (!roadsReq) { roadsReq = true; loadRoads().then(() => { dirty = true; }).catch(() => { }); } return; }
+  if (!ROADS._byTile) { const m = new Map(), T = META.tile; ROADS.edges.forEach((e, ei) => { if (RW(e[3]) <= 0) return; const g = e[6], k = Math.floor((g[0] - META.mx) / T) + ',' + Math.floor((g[1] - META.mz) / T); let a = m.get(k); if (!a) { a = []; m.set(k, a); } a.push(ei); }); ROADS._byTile = m; }
+  for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = t.vis && t.d < (LOW ? 700 : 1300) && V.dist < 1800; const r = roadTiles.get(k);
+    if (want && !r) { roadTiles.set(k, { mesh: null }); roadQueue.push(t); } else if (r && r.mesh) r.mesh.visible = want || (t.d < 1600 && t.vis); }
+  if (!roadBusy && roadQueue.length) buildRoadTile(roadQueue.shift());
+}
+async function buildRoadTile(t) {
+  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], idx = []; let n = 0, t0 = performance.now();
+  for (const ei of list) {
+    if (performance.now() - t0 > 8) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+    const e = ROADS.edges[ei], hw = RW(e[3]), g = e[6], P = []; for (let i = 0; i < g.length; i += 2) P.push([g[i], g[i + 1]]);
+    const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(L / 8); for (let s = 1; s <= m; s++) Q.push([a[0] + (b[0] - a[0]) * s / m, a[1] + (b[1] - a[1]) * s / m]); }
+    let along = 0; const base = n;
+    for (let i = 0; i < Q.length; i++) { const a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; if (i) along += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
+      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); n++; }
+      if (i) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); } }
+  }
+  if (n) { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(ar, 4)); gg.setIndex(idx); gg.computeBoundingSphere();
+    const mat = new THREE.ShaderMaterial({ vertexShader: roadVS, fragmentShader: roadFS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile } } });
+    const m = new THREE.Mesh(gg, mat); m.renderOrder = 1; scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
+  roadBusy = false;
+}
+
+/* ---------- prédios e árvores por blocos (~4 km) ---------- */
+function blockOf(x, z) { return [Math.floor((x - META.mx) / META.bs), Math.floor((z - META.mz) / META.bs)]; }
+function blockDist(bi, bj) { const p = ctl.target, x0 = META.mx + bi * META.bs, z0 = META.mz + bj * META.bs, x1 = x0 + META.bs, z1 = z0 + META.bs; return Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(z0 - p.z, 0, p.z - z1)); }
+const META_BLK = () => META.blocks;
+let blkBusy = false, bOn = true, tOn = true;
+async function ensureBlocksNear(first) {
+  if (blkBusy) return; blkBusy = true;
+  try {
+    const alt = cam.position.y - hAt(ctl.target.x, ctl.target.z); const R0 = alt > 6000 ? 0 : LOW ? 1200 : 2600;
+    const list = META_BLK().map(([bi, bj, nb]) => [blockDist(bi, bj), bi, bj, nb]).filter(b => b[0] <= R0 && b[3] > 0).sort((a, b) => a[0] - b[0]);
+    for (const [dd, bi, bj] of list) { const k = bi + ',' + bj; if (blocks.has(k)) continue; await loadBlock(bi, bj, first); if (first) prog(.6 + .35 * Math.min(1, blocks.size / Math.max(1, list.length))); }
+    for (const [k, b] of blocks) { const [bi, bj] = k.split(',').map(Number); if (blockDist(bi, bj) > R0 + 2500 && b.group) { disposeBlock(b); blocks.delete(k); } }
+  } finally { blkBusy = false; }
+}
+function disposeBlock(b) { b.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); scene.remove(b.group); }
+async function loadBlock(bi, bj) {
+  const k = bi + ',' + bj; blocks.set(k, { group: null, loading: true });
+  let j; try { j = await loadJSON(`mb_${bi}_${bj}.json`); } catch (e) { blocks.set(k, { group: null }); return; }
+  const s = atob(j.b64), u8 = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+  await new Promise(r => setTimeout(r, 0));
+  const grp = await buildBlock(u8.buffer); scene.add(grp); dirty = true; updateLOD(); grp.visible = true; blocks.set(k, { group: grp });
+  applyLayerVis();
+}
+const BLDS = []; // para clique
+async function buildBlock(buf) {
+  const dv = new DataView(buf); let o = 4; const nb = dv.getUint32(o, true), nt = dv.getUint32(o + 4, true), ox = dv.getFloat32(o + 8, true), oz = dv.getFloat32(o + 12, true); o += 16;
+  const grp = new THREE.Group(); const T = META.tile;
+  const walls = new Map(); const roofs = new Map(); const tkey = (x, z) => Math.floor((x - META.mx) / T) + ',' + Math.floor((z - META.mz) / T);
+  const wallOf = (x, z) => { const k = tkey(x, z); let w = walls.get(k); if (!w) { w = { p: [], n: [], w: [], b: [] }; walls.set(k, w); } return w; };
+  let t0 = performance.now();
+  const roofOf = (x, z) => { const i = Math.floor((x - META.mx) / T), j = Math.floor((z - META.mz) / T), k = i + ',' + j; let r = roofs.get(k); if (!r) { r = { p: [], n: [], a: [], i, j }; roofs.set(k, r); } return r; };
+  const minA = LOW ? 45 : 0;
+  const quad = (A, a, b, c, d, nx, nz, ua, ub, va, vb, ci, fl, H, kind) => { // parede: a,b embaixo; c,d em cima
+    const inv = (-(b[2] - a[2]) * nx + (b[0] - a[0]) * nz) < 0;
+    let W4 = [[ua, va], [ub, va], [ub, vb], [ua, va], [ub, vb], [ua, vb]];
+    if (!inv) A.p.push(...a, ...b, ...c, ...a, ...c, ...d); else { A.p.push(...a, ...c, ...b, ...a, ...d, ...c); W4 = [[ua, va], [ub, vb], [ub, va], [ua, va], [ua, vb], [ub, vb]]; }
+    for (let q = 0; q < 6; q++) A.n.push(nx, 0, nz); for (const [uu, vv] of W4) { A.w.push(uu, vv, ci, fl); A.b.push(H, kind); }
+  };
+  const tri = (r, a, b, c, n, proc) => { r.p.push(...a, ...b, ...c); r.n.push(...n, ...n, ...n); r.a.push(proc, proc, proc); };
+  const fnorm = (a, b, c) => { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz) || 1; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; } return [nx / L, ny / L, nz / L]; };
+  for (let q = 0; q < nb; q++) {
+    if ((q & 255) === 0 && performance.now() - t0 > 10) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+    const nv = dv.getUint8(o), fl = dv.getUint8(o + 1), H = dv.getUint16(o + 2, true) / 10, ci = dv.getUint8(o + 4), floors = dv.getUint8(o + 5), cx = ox + dv.getUint16(o + 6, true) / 10, cz = oz + dv.getUint16(o + 8, true) / 10; o += 10;
+    const P = []; for (let k = 0; k < nv; k++) { P.push([cx + dv.getInt16(o, true) / 10, cz + dv.getInt16(o + 2, true) / 10]); o += 4; }
+    let RQ = null; if (fl & 3) { RQ = []; for (let k = 0; k < 4; k++) { RQ.push([cx + dv.getInt16(o, true) / 10, cz + dv.getInt16(o + 2, true) / 10]); o += 4; } }
+    let A2 = 0; for (let k = 0; k < nv; k++) { const p = P[k], r = P[(k + 1) % nv]; A2 += p[0] * r[1] - r[0] * p[1]; } const area = Math.abs(A2) / 2;
+    if (area < minA) continue;
+    let base = 1e9; for (const p of P) base = Math.min(base, hAt(p[0], p[1]), tY(p[0], p[1])); base -= .2;
+    const pitched = (fl & 3) !== 0; let rise = 0;
+    if (pitched) { const e1 = Math.hypot(RQ[1][0] - RQ[0][0], RQ[1][1] - RQ[0][1]), e2 = Math.hypot(RQ[2][0] - RQ[1][0], RQ[2][1] - RQ[1][1]); rise = Math.min(H * .42, .3 * Math.min(e1, e2)); }
+    const Hw = H - rise, y0 = base - 2.5, y1 = base + Hw + .3, sty = floors >= 3 ? Math.floor(((cx * 7.31 + cz * 3.17) % 4 + 4) % 4) : 0, kind = (floors >= 3 ? 1 : 0) + sty * 2;
+    BLDS.push({ x: cx, z: cz, H, floors, base, r: Math.sqrt(area) * .7 }); const W = wallOf(cx, cz);
+    // paredes
+    let u = 0;
+    for (let k = 0; k < nv; k++) { const p = P[k], r = P[(k + 1) % nv]; const L = Math.hypot(r[0] - p[0], r[1] - p[1]); if (L < .05) continue; let nx = (r[1] - p[1]) / L, nz = -(r[0] - p[0]) / L; if (A2 < 0) { nx = -nx; nz = -nz; }
+      quad(W, [p[0], y0, p[1]], [r[0], y0, r[1]], [r[0], y1, r[1]], [p[0], y1, p[1]], nx, nz, u, u + L, -2.5, y1 - base, ci, floors, Hw + .3, kind); u += L; }
+    const rf = roofOf(cx, cz), proc = (fl & 8) ? 1 : 0;
+    if (!pitched) {
+      const T2 = THREE.ShapeUtils.triangulateShape(P.map(p => new THREE.Vector2(p[0], p[1])), []);
+      for (const [a, b, c] of T2) tri(rf, [P[a][0], y1, P[a][1]], [P[b][0], y1, P[b][1]], [P[c][0], y1, P[c][1]], [0, 1, 0], proc);
+      if (fl & 4) { // casa de máquinas / caixa d'água no topo
+        const s = cl(Math.sqrt(area) * .22, 2.5, 7), hh = 3.2; const c = [cx, cz];
+        const dx = P[1][0] - P[0][0], dz = P[1][1] - P[0][1], L = Math.hypot(dx, dz) || 1, ex = [dx / L * s, dz / L * s], ez = [-dz / L * s, dx / L * s];
+        const Q = [[c[0] - ex[0] - ez[0], c[1] - ex[1] - ez[1]], [c[0] + ex[0] - ez[0], c[1] + ex[1] - ez[1]], [c[0] + ex[0] + ez[0], c[1] + ex[1] + ez[1]], [c[0] - ex[0] + ez[0], c[1] - ex[1] + ez[1]]];
+        let uu = 0; for (let k = 0; k < 4; k++) { const p = Q[k], r = Q[(k + 1) % 4], L2 = Math.hypot(r[0] - p[0], r[1] - p[1]); let nx = (r[1] - p[1]) / L2, nz = -(r[0] - p[0]) / L2; const sg = ((Q[1][0] - Q[0][0]) * (Q[2][1] - Q[0][1]) - (Q[1][1] - Q[0][1]) * (Q[2][0] - Q[0][0])) < 0 ? -1 : 1; nx *= sg; nz *= sg;
+          quad(W, [p[0], y1, p[1]], [r[0], y1, r[1]], [r[0], y1 + hh, r[1]], [p[0], y1 + hh, p[1]], nx, nz, uu, uu + L2, 99, 99 + hh, 9, 1, 0, 0); uu += L2; }
+        tri(rf, [Q[0][0], y1 + hh, Q[0][1]], [Q[1][0], y1 + hh, Q[1][1]], [Q[2][0], y1 + hh, Q[2][1]], [0, 1, 0], 1); tri(rf, [Q[0][0], y1 + hh, Q[0][1]], [Q[2][0], y1 + hh, Q[2][1]], [Q[3][0], y1 + hh, Q[3][1]], [0, 1, 0], 1);
+      }
+    } else {
+      // telhado de 4 águas (fl=1) ou 2 águas (fl=2) sobre o retângulo mínimo, com beiral
+      const C = [(RQ[0][0] + RQ[2][0]) / 2, (RQ[0][1] + RQ[2][1]) / 2]; const Q = RQ.map(p => [C[0] + (p[0] - C[0]) * 1.07, C[1] + (p[1] - C[1]) * 1.07]);
+      let [a, b, c, d] = Q; const e1 = Math.hypot(b[0] - a[0], b[1] - a[1]), e2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
+      if (e2 > e1) { [a, b, c, d] = [b, c, d, a]; } // a-b é o lado comprido
+      const Lg = Math.max(e1, e2), Sh = Math.min(e1, e2), dir = [(b[0] - a[0]) / Lg, (b[1] - a[1]) / Lg];
+      const mAD = [(a[0] + d[0]) / 2, (a[1] + d[1]) / 2], mBC = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
+      const ins = (fl & 3) === 1 ? Math.min(Sh / 2, Lg / 2 - .3) : 0;
+      const r0 = [mAD[0] + dir[0] * ins, mAD[1] + dir[1] * ins], r1 = [mBC[0] - dir[0] * ins, mBC[1] - dir[1] * ins];
+      const yE = y1, yR = y1 + rise; const A3 = p => [p[0], yE, p[1]], R3 = p => [p[0], yR, p[1]];
+      const face = (p1, p2, p3) => { const n = fnorm(p1, p2, p3); tri(rf, p1, p2, p3, n, 0); };
+      face(A3(a), A3(b), R3(r1)); face(A3(a), R3(r1), R3(r0)); face(A3(c), A3(d), R3(r0)); face(A3(c), R3(r0), R3(r1));
+      if ((fl & 3) === 1) { face(A3(d), A3(a), R3(r0)); face(A3(b), A3(c), R3(r1)); }
+      else { // oitões em alvenaria
+        for (const [p1, p2, rr] of [[d, a, r0], [b, c, r1]]) { const L2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]); let nx = (p2[1] - p1[1]) / L2, nz = -(p2[0] - p1[0]) / L2; const ctr = [C[0] - (p1[0] + p2[0]) / 2, C[1] - (p1[1] + p2[1]) / 2]; if (nx * ctr[0] + nz * ctr[1] > 0) { nx = -nx; nz = -nz; }
+          for (const ord of [[p1, p2], [p2, p1]]) { W.p.push(ord[0][0], yE, ord[0][1], ord[1][0], yE, ord[1][1], rr[0], yR, rr[1]); for (let q2 = 0; q2 < 3; q2++) { W.n.push(nx, 0, nz); W.b.push(0, 0); } W.w.push(0, 99, ci, 1, L2, 99, ci, 1, L2 / 2, 99 + rise, ci, 1); } }
+      }
+    }
+  }
+  for (const [k, W] of walls) { if (!W.p.length) continue;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(W.p), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(W.n), 3)); g.setAttribute('aW', new THREE.BufferAttribute(new Float32Array(W.w), 4)); g.setAttribute('aB', new THREE.BufferAttribute(new Float32Array(W.b), 2)); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, wallMat); m.userData.kind = 'b'; m.userData.tile = k; grp.add(m); }
+  for (const r of roofs.values()) {
+    const t = tiles.get(r.i + ',' + r.j); if (!t) continue;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(r.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(r.n, 3)); g.setAttribute('aP', new THREE.Float32BufferAttribute(r.a, 1)); g.computeBoundingSphere();
+    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile } } });
+    const m = new THREE.Mesh(g, mat); m.userData.kind = 'b'; m.userData.tile = r.i + ',' + r.j; grp.add(m);
+  }
+  // árvores, separadas por ladrilho para mostrar só as próximas
+  if (nt) {
+    const per = new Map();
+    for (let k = 0; k < nt; k++) { const x = ox + dv.getUint16(o, true) / 10, z = oz + dv.getUint16(o + 2, true) / 10, r = dv.getUint8(o + 4) / 10, cr = dv.getUint8(o + 5), cg = dv.getUint8(o + 6), cb = dv.getUint8(o + 7); o += 8;
+      const kk = tkey(x, z); let a = per.get(kk); if (!a) { a = []; per.set(kk, a); } a.push([x, z, r, cr, cg, cb]); }
+    const M4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+    for (const [kk, arr] of per) {
+      const n = arr.length, ic = new THREE.InstancedMesh(CROWN, treeMatC, n), it = new THREE.InstancedMesh(TRUNK, treeMatT, n);
+      for (let k = 0; k < n; k++) { const [x, z, r, cr, cg, cb] = arr[k]; const y = tY(x, z), trunkH = 1.4 + r * .35, rr = r * .95;
+        q4.setFromAxisAngle(up, (x * 13.1 + z * 7.7) % 6.28);
+        M4.compose(p3.set(x, y + trunkH + rr * .78, z), q4, s3.set(rr, rr * (.85 + ((x * 3.3) % 1) * .3), rr)); ic.setMatrixAt(k, M4);
+        M4.compose(p3.set(x, y + (trunkH - 1.5) / 2, z), q4, s3.set(1 + r * .08, trunkH + 1.5 + rr * .4, 1 + r * .08)); it.setMatrixAt(k, M4);
+        const f = 1.25 + ((x * 1.7 + z) % 1) * .2; col.setRGB(Math.min(1, cr / 255 * f), Math.min(1, cg / 255 * f * 1.04), Math.min(1, cb / 255 * f)); ic.setColorAt(k, col); }
+      ic.instanceMatrix.needsUpdate = true; it.instanceMatrix.needsUpdate = true; if (ic.instanceColor) ic.instanceColor.needsUpdate = true;
+      ic.frustumCulled = false; it.frustumCulled = false; ic.userData.kind = 't'; it.userData.kind = 't'; ic.userData.tile = it.userData.tile = kk; grp.add(ic); grp.add(it);
+    }
+  }
+  return grp;
+}
+const TREE_D = LOW ? 700 : 1500, BLD_D = LOW ? 4500 : 9000;
+function applyLayerVis() {
+  for (const b of blocks.values()) if (b.group) for (const c of b.group.children) {
+    const t = tiles.get(c.userData.tile); const d = t ? t.d ?? 0 : 0, vis = t ? t.vis !== false : true;
+    c.visible = vis && (c.userData.kind === 'b' ? bOn && d < BLD_D : tOn && d < TREE_D);
+  }
+}
+
+/* ---------- nível do rio e água ---------- */
+const PREVLV = () => { const P = window.TAQ?.prev?.(); return P; };
+function nowLevel() { const P = PREVLV(); if (P) return P.st.last; const o = LIVE?.obs?.find(o => o.code === '86879300'); return o ? o.last : 13; }
+function levelFor(v) { if (v === 'sim') return level; if (v === '0') return nowLevel(); const P = PREVLV(); return P ? P.days[+v].p50 : nowLevel(); }
+const stTxt = h => h >= 19 ? ['inundação', '#c5221f'] : h >= 17 ? ['alerta', '#e37400'] : h >= 15 ? ['atenção', '#b06000'] : ['normal', '#188038'];
+function setLevelMode(v) {
+  levelMode = v; $('mlseg').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  $('msim').hidden = v !== 'sim'; $('mlt2').textContent = v === 'sim' ? 'Simulação · rio em Lajeado' : 'Rio Taquari em Lajeado';
+  if (v === 'sim') { initSim(); } else { SIM.play = false; level = levelFor(v); showLevel(); }
+  if (!$('mbasin').hidden) drawBasin(); dirty = true;
+}
+function showLevel() {
+  const [s, c] = stTxt(level); $('mlv').textContent = nf(level, 2) + ' m'; $('mlv').style.color = c;
+  const n = BLDS.length ? countFlooded() : null;
+  $('mlinfo').textContent = (levelMode === 'sim' ? 'Na simulação' : levelMode === '0' ? 'Medido agora (ANA)' : 'Previsão mais provável') + ' · ' + s + (n != null && level >= 17 ? ` · cerca de ${n.toLocaleString('pt-BR')} prédios com água na base` : '');
+  if (waterMat) { waterMat.uniforms.level.value = level; if (tiles.size) updateLOD(); dirty = true; }
+  if (cardRefresh) cardRefresh();
+}
+let fcache = { L: -1, n: 0 }; function countFlooded() { if (Math.abs(fcache.L - level) < .05) return fcache.n; let n = 0; for (const b of BLDS) if (level >= thrAt(b.x, b.z)) n++; fcache = { L: level, n }; return n; }
+
+/* ---------- rótulos ---------- */
+let labPool = [], labT = 0, nOn = true, pOn = true;
+const GCOL = { food: '#e8710a', shop: '#1a73e8', health: '#d93025', edu: '#9334e6', gov: '#5f6368', fun: '#188038', stay: '#c5221f', church: '#795548', car: '#3f51b5', svc: '#00897b' };
+const GIC = { food: '🍴', shop: '🛍', health: '✚', edu: '🎓', gov: '🏛', fun: '🌳', stay: '🛏', church: '⛪', car: '🚗', svc: '●' };
+function getLab(i) { let d = labPool[i]; if (!d) { d = document.createElement('div'); $('mlab').appendChild(d); labPool[i] = d; } return d; }
+const pv = new THREE.Vector3();
+function project(x, y, z, W, H) { pv.set(x, y, z).project(cam); if (pv.z > 1 || pv.z < -1 || Math.abs(pv.x) > 1.1 || Math.abs(pv.y) > 1.1) return null; return [(pv.x + 1) / 2 * W, (1 - pv.y) / 2 * H]; }
+function updateLabels() {
+  const r = $('mapa').getBoundingClientRect(), W = r.width, H = r.height; let n = 0;
+  const occ = []; const free = (x, y, w, h) => { for (const o of occ) if (x < o[0] + o[2] && x + w > o[0] && y < o[1] + o[3] && y + h > o[1]) return false; occ.push([x, y, w, h]); return true; };
+  const alt = cam.position.y - hAt(ctl.target.x, ctl.target.z), dist = cam.position.distanceTo(ctl.target);
+  const put = (cls, txt, x, y, z, w, onclick, extra) => { const p = project(x, y, z, W, H); if (!p) return; const dx = cam.position.x - x, dz = cam.position.z - z; const dd = Math.hypot(dx, dz, cam.position.y - y); if (dd > (cls === 'br' ? 16000 : cls === 'city' ? 40000 : 3000)) return;
+    if (!free(p[0] - w / 2, p[1] - 9, w, 18)) return; const d = getLab(n++); d.className = 'ml ' + cls; if (d._t !== txt + extra) { d.innerHTML = extra ? extra + `<span>${esc(txt)}</span>` : esc(txt); d._t = txt + extra; } d.style.left = p[0] + 'px'; d.style.top = p[1] + 'px'; d.style.display = ''; d.onclick = onclick || null; };
+  // pinos
+  for (const pn of pins) { const p = project(pn.x, pn.y, pn.z, W, H); if (!p) continue; const d = getLab(n++); d.className = 'ml pin' + (pn.s ? ' s' : ''); d.innerHTML = '<b></b>'; d._t = ''; d.style.left = p[0] + 'px'; d.style.top = p[1] + 'px'; d.style.display = ''; d.onclick = null; occ.push([p[0] - 14, p[1] - 30, 28, 30]); }
+  if (SEARCH) {
+    if (dist > 2500) for (const [nm, la, lo] of [['Lajeado', -29.4669, -51.9614], ['Estrela', -29.502, -51.965], ['Arroio do Meio', -29.401, -51.945], ['Cruzeiro do Sul', -29.512, -51.990], ['Santa Clara do Sul', -29.474, -52.084]]) { const [cx, cz] = ll2m(lo, la); if (inDomain(cx, cz)) put('city', nm, cx, hAt(cx, cz) + 40, cz, 140); }
+    if (dist > 900 && dist < 14000) for (const b of SEARCH.bairros) put('br', b.n, b.x, hAt(b.x, b.z) + 30, b.z, b.n.length * 10 + 16);
+    if (pOn && dist < 1100) { const tx = ctl.target.x, tz = ctl.target.z, R0 = dist * 1.1; let k = 0;
+      for (const p of PLACES_SORTED) { if (Math.abs(p.x - tx) > R0 || Math.abs(p.z - tz) > R0) continue; put('poi', p.n, p.x, hAt(p.x, p.z) + 4, p.z, Math.min(160, p.n.length * 7 + 22), () => selectPlace(p), `<i style="background:${GCOL[p.g] || '#00897b'}"></i>`); if (++k > (LOW ? 25 : 60)) break; } }
+    if (nOn && dist < 2600 && !street) { const tx = ctl.target.x, tz = ctl.target.z, R0 = dist * 1.3; let k = 0;
+      for (const s of STREETS_SORTED) { if (Math.abs(s.x - tx) > R0 || Math.abs(s.z - tz) > R0) continue; if (s.L < dist * .25) continue; put('st', s.n, s.x, hAt(s.x, s.z) + 3, s.z, s.n.length * 6.2 + 8); if (++k > 45) break; } }
+  }
+  for (let i = n; i < labPool.length; i++) if (labPool[i].style.display !== 'none') labPool[i].style.display = 'none';
+  if (street) drawChevrons();
+}
+
+/* ---------- busca ---------- */
+let IDX = [], PLACES_SORTED = [], STREETS_SORTED = [];
+const KIND = { place: 'Lugar', addr: 'Endereço', street: 'Rua', bairro: 'Bairro' };
+function buildIndex() {
+  IDX = [];
+  for (const p of SEARCH.places) IDX.push({ k: 'place', n: p.n, s: [p.c, p.a].filter(Boolean).join(' · '), q: norm(p.n + ' ' + p.c), x: p.x, z: p.z, p, w: p.q });
+  for (const a of SEARCH.addr) IDX.push({ k: 'street', n: a.s, s: 'Rua com números de porta', q: norm(a.s), a, x: a.p[Math.floor(a.p.length / 2)][1], z: a.p[Math.floor(a.p.length / 2)][2], w: .7 });
+  const seen = new Set(SEARCH.addr.map(a => norm(a.s)));
+  for (const s of SEARCH.streets) if (!seen.has(norm(s.n))) IDX.push({ k: 'street', n: s.n, s: 'Rua', q: norm(s.n), x: s.x, z: s.z, w: .6 });
+  for (const b of SEARCH.bairros) IDX.push({ k: 'bairro', n: b.n, s: 'Bairro', q: norm(b.n), x: b.x, z: b.z, w: .9 });
+  PLACES_SORTED = SEARCH.places.slice().sort((a, b) => b.q - a.q); STREETS_SORTED = SEARCH.streets.slice().sort((a, b) => b.L - a.L);
+}
+const STOPW = new Set(['rua', 'r', 'av', 'avenida', 'travessa', 'tv', 'estrada', 'rodovia', 'de', 'da', 'do', 'das', 'dos', 'e', 'n', 'no', 'numero']);
+function doSearch(q) {
+  if (!SEARCH) return [];
+  const nq = norm(q); if (!nq) return []; const numM = nq.match(/(?:^| )(\d{1,5})(?: |$)/); const num = numM ? +numM[1] : null;
+  const words = nq.replace(/\d+/g, ' ').split(' ').filter(w => w && !STOPW.has(w)); if (!words.length) return [];
+  const out = [];
+  for (const it of IDX) { let sc = 0, ok = true; for (const w of words) { const i = it.q.indexOf(w); if (i < 0) { ok = false; break; } sc += (i === 0 || it.q[i - 1] === ' ') ? 2 : 1; } if (!ok) continue; sc += it.w + (it.q.startsWith(words[0]) ? 1 : 0); out.push([sc, it]); }
+  out.sort((a, b) => b[0] - a[0]); let res = out.slice(0, 8).map(o => o[1]);
+  if (num != null) { const st = res.find(r => r.k === 'street' && r.a); if (st) { let best = null; for (const p of st.a.p) if (!best || Math.abs(p[0] - num) < Math.abs(best[0] - num)) best = p;
+    res.unshift({ k: 'addr', n: `${st.n}, ${best[0]}`, s: best[0] === num ? 'Endereço' : `Número mais próximo encontrado (${best[0]})`, x: best[1], z: best[2] }); } }
+  return res.slice(0, 8);
+}
+let sugItems = [], sugOn = -1, sugTarget = null;
+function showSug(list, box, onPick) {
+  sugItems = list; sugOn = -1;
+  if (!list.length) { box.hidden = true; return; }
+  box.innerHTML = list.map((it, i) => { const g = it.p ? it.p.g : null; const bg = it.k === 'place' ? (GCOL[g] || '#00897b') : it.k === 'bairro' ? '#5f6368' : it.k === 'addr' ? '#ea4335' : '#1a73e8'; const ic = it.k === 'place' ? (GIC[g] || '●') : it.k === 'bairro' ? '◎' : it.k === 'addr' ? '⌂' : '═';
+    return `<button role="option" data-i="${i}"><span class="ic" style="background:${bg}">${ic}</span><span>${esc(it.n)}<small>${esc(it.s || KIND[it.k])}</small></span></button>`; }).join('');
+  box.hidden = false; box.onclick = e => { const b = e.target.closest('button'); if (b) onPick(sugItems[+b.dataset.i]); };
+}
+function pickResult(it) {
+  $('msug').hidden = true; $('mq').value = it.n; $('mqx').hidden = false;
+  if (it.k === 'place') return selectPlace(it.p);
+  selectPoint(it.x, it.z, { title: it.n, sub: it.k === 'bairro' ? 'Bairro' : it.k === 'addr' ? 'Endereço' : 'Rua', street: it.k === 'street' });
+}
+
+/* ---------- ficha do lugar ---------- */
+let pins = [], cardRefresh = null, sel = null;
+function flyTo(x, z, dist = 420, tilt) { animTo({ tx: x, tz: z, dist, tilt: tilt ?? Math.max(.6, Math.min(V.tilt, 1.05)) }); }
+let fly = null; // (mantido por compatibilidade)
+function nearestAddr(x, z) { if (!SEARCH) return null; let best = null, bd = 60 * 60; for (const a of SEARCH.addr) for (const p of a.p) { const d = (p[1] - x) ** 2 + (p[2] - z) ** 2; if (d < bd) { bd = d; best = `${a.s}, ${p[0]}`; } } return best; }
+function nearestBairro(x, z) { if (!SEARCH) return null; let best = null, bd = 1e12; for (const b of SEARCH.bairros) { const d = (b.x - x) ** 2 + (b.z - z) ** 2; if (d < bd) { bd = d; best = b.n; } } return best; }
+function floodBlock(x, z) {
+  const thr = thrAt(x, z), el = hAt(x, z); const P = PREVLV();
+  if (!inDomain(x, z)) return '';
+  const now = nowLevel(); let h = '';
+  const reach = thr >= 33.9 ? null : thr;
+  if (reach == null) h += `<div class="fl ok"><b>Fora da mancha de cheia</b><br>Nem a cheia recorde de maio de 2024 (33,67 m) chegou aqui pelo rio.</div>`;
+  else { const cls = level >= reach ? 'bad' : reach - level < 2 ? 'at' : 'ok';
+    h += `<div class="fl ${cls}"><b>${level >= reach ? 'Com água neste nível' : 'Seco neste nível'}</b><br>A água do Taquari chega aqui quando o rio passa de <b>${nf(reach, 1)} m</b>${level >= reach ? ` · profundidade estimada ${nf(Math.max(.1, level - relAt(x, z)), 1)} m` : ` · faltam ${nf(reach - level, 1)} m`}.</div>`; }
+  if (P && reach != null) { const cells = [['Agora', P.st.last], ['Em 3 dias', P.days[3].p50], ['Em 6 dias', P.days[6].p50]];
+    h += `<div class="fdays">${cells.map(([n, v]) => `<div class="${v >= reach ? 'wet' : 'dry'}">${n}<b>${v >= reach ? 'com água' : 'seco'}</b>rio ${nf(v, 1)} m</div>`).join('')}</div>`; }
+  h += `<div class="row"><span>Altitude</span><span>${nf(el, 0)} m acima do mar</span></div>`;
+  return h;
+}
+function card(html) { const c = $('mcard'); c.innerHTML = `<button class="x" aria-label="Fechar">✕</button>` + html; c.hidden = false; $('mroute').hidden = true; c.querySelector('.x').onclick = closeCard; c.scrollTop = 0; }
+function closeCard() { $('mcard').hidden = true; pins = pins.filter(p => p.s); cardRefresh = null; sel = null; }
+function selectPlace(p) {
+  sel = { x: p.x, z: p.z, title: p.n }; pins = pins.filter(q => q.s); pins.push({ x: p.x, y: hAt(p.x, p.z) + 2, z: p.z });
+  flyTo(p.x, p.z, 380);
+  const draw = () => card(`<h2>${esc(p.n)}</h2><p class="sub">${esc(p.c)}${p.a ? ' · ' + esc(p.a) : ''}</p>
+   <div class="acts"><button class="pri" data-a="route">Rotas</button><button data-a="street">Ver na rua</button></div>
+   ${floodBlock(p.x, p.z)}
+   ${p.t ? `<div class="row"><span>Telefone</span><span>${esc(p.t)}</span></div>` : ''}${p.w ? `<div class="row"><span>Site</span><span>${esc(p.w.replace(/^https?:\/\//, ''))}</span></div>` : ''}
+   <div class="row"><span>Bairro</span><span>${esc(nearestBairro(p.x, p.z) || '—')}</span></div>`);
+  draw(); cardRefresh = draw; bindActs();
+}
+function selectPoint(x, z, o = {}) {
+  sel = { x, z, title: o.title || 'Ponto no mapa' }; pins = pins.filter(q => q.s); pins.push({ x, y: hAt(x, z) + 2, z });
+  if (!o.noFly) flyTo(x, z, o.street ? 650 : 420);
+  const addr = o.addr || nearestAddr(x, z);
+  const draw = () => { card(`<h2>${esc(o.title || addr || 'Ponto no mapa')}</h2><p class="sub">${esc(o.sub || (addr ? 'Endereço mais próximo' : ''))}${o.bld ? '' : ''}</p>
+   <div class="acts"><button class="pri" data-a="route">Rotas</button><button data-a="street">Ver na rua</button></div>
+   ${o.bld ? `<div class="row"><span>Prédio</span><span>${o.bld.floors > 1 ? o.bld.floors + ' andares · ' : ''}${nf(o.bld.H, 0)} m de altura (estimada)</span></div>` : ''}
+   ${floodBlock(x, z)}
+   ${o.title && addr ? `<div class="row"><span>Endereço</span><span>${esc(addr)}</span></div>` : ''}
+   <div class="row"><span>Bairro</span><span>${esc(nearestBairro(x, z) || '—')}</span></div>`); bindActs(); };
+  draw(); cardRefresh = draw;
+}
+function bindActs() { $('mcard').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { if (!sel) return; if (b.dataset.a === 'route') openRoute(sel); else enterStreet(sel.x, sel.z); }); }
+
+/* ---------- rotas (desviando de ruas alagadas) ---------- */
+let RG = null, routeMesh = null, rState = { from: null, to: null, mode: 'car', avoid: true, pickMode: false };
+async function loadRoads() { if (ROADS) return; ROADS = await loadJSON('m_roads.json'); const n = ROADS.nodes.length / 2; RG = Array.from({ length: n }, () => []); ROADS.edges.forEach((e, i) => { RG[e[0]].push(i); RG[e[1]].push(i); });
+  const comp = car => { const C = new Int32Array(n).fill(-1); let best = 0, bc = -1, c = 0; for (let s0 = 0; s0 < n; s0++) { if (C[s0] >= 0 || !RG[s0].length) continue; const st = [s0]; C[s0] = c; let k = 0; while (st.length) { const u = st.pop(); k++; for (const ei of RG[u]) { const e = ROADS.edges[ei]; if (car && e[3] <= 5) continue; const v = e[0] === u ? e[1] : e[0]; if (C[v] < 0) { C[v] = c; st.push(v); } } } if (k > best) { best = k; bc = c; } c++; } return [C, bc]; };
+  [COMP, MAINC] = comp(false); [COMPC, MAINCC] = comp(true); }
+let COMPC = null, MAINCC = -1, COMP = null, MAINC = -1;
+function nearestNode(x, z, mode) { const C = mode === 'car' ? COMPC : COMP, MC = mode === 'car' ? MAINCC : MAINC; let b = -1, bd = 1e18; const N = ROADS.nodes; for (let i = 0; i < N.length; i += 2) { const d = (N[i] - x) ** 2 + (N[i + 1] - z) ** 2; if (d < bd && RG[i / 2].length && C[i / 2] === MC) { bd = d; b = i / 2; } } return b; }
+function dijkstra(s, t, mode, lv) {
+  const n = RG.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1); dist[s] = 0; const H = [[0, s]];
+  const push = (d, v) => { H.push([d, v]); let i = H.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (H[p][0] <= H[i][0]) break; [H[p], H[i]] = [H[i], H[p]]; i = p; } };
+  const pop = () => { const top = H[0], last = H.pop(); if (H.length) { H[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < H.length && H[l][0] < H[m][0]) m = l; if (r < H.length && H[r][0] < H[m][0]) m = r; if (m === i) break; [H[m], H[i]] = [H[i], H[m]]; i = m; } } return top; };
+  while (H.length) { const [d, u] = pop(); if (d > dist[u]) continue; if (u === t) break;
+    for (const ei of RG[u]) { const e = ROADS.edges[ei]; const sp = e[3]; if (mode === 'car' && sp <= 5) continue; if (lv != null && e[5] <= lv) continue;
+      const v = e[0] === u ? e[1] : e[0]; const w = mode === 'car' ? e[2] / (sp / 3.6) : e[2] / 1.35; if (d + w < dist[v]) { dist[v] = d + w; prev[v] = ei; push(d + w, v); } } }
+  if (!isFinite(dist[t])) return null; const path = []; let v = t; while (v !== s) { const ei = prev[v]; path.push(ei); const e = ROADS.edges[ei]; v = e[0] === v ? e[1] : e[0]; } path.reverse(); return { path, time: dist[t] };
+}
+function openRoute(to) {
+  rState.to = to; $('mcard').hidden = true; const r = $('mroute'); r.hidden = false;
+  r.innerHTML = `<button class="x" aria-label="Fechar rotas" style="position:absolute;right:8px;top:8px;background:none;border:0;font-size:20px;min-width:40px;min-height:40px;color:#5f6368">✕</button><h3>Como chegar</h3>
+   <div class="fld"><i style="background:#1a73e8"></i><input type="text" id="mrfrom" placeholder="Partida: pesquise ou toque no mapa" value="${rState.from ? esc(rState.from.title) : ''}" autocomplete="off"></div>
+   <div class="mbox" id="mrsug" hidden></div>
+   <div class="fld"><i style="background:#ea4335"></i><input type="text" id="mrto" value="${esc(to ? to.title : '')}" placeholder="Destino" autocomplete="off"></div>
+   <div class="modes"><button data-m="car" aria-pressed="${rState.mode === 'car'}">🚗 Carro</button><button data-m="walk" aria-pressed="${rState.mode === 'walk'}">🚶 A pé</button></div>
+   <label><input type="checkbox" id="mravoid" ${rState.avoid ? 'checked' : ''}> Evitar ruas com água no nível do rio escolhido</label>
+   <button id="mrpick" style="border:1px solid #dadce0;background:#fff;border-radius:18px;min-height:38px;padding:0 12px;color:#1a73e8;font-weight:600">Escolher partida tocando no mapa</button>
+   <div class="res" id="mrres"></div>`;
+  r.querySelector('.x').onclick = () => { r.hidden = true; clearRoute(); pins = pins.filter(p => !p.s); };
+  r.querySelectorAll('.modes button').forEach(b => b.onclick = () => { rState.mode = b.dataset.m; r.querySelectorAll('.modes button').forEach(x => x.setAttribute('aria-pressed', x === b)); calcRoute(); });
+  $('mravoid').onchange = e => { rState.avoid = e.target.checked; calcRoute(); };
+  $('mrpick').onclick = () => { rState.pickMode = true; msg('Toque no mapa para marcar a partida.'); };
+  const inp = $('mrfrom'); inp.oninput = () => showSug(doSearch(inp.value), $('mrsug'), it => { $('mrsug').hidden = true; inp.value = it.n; rState.from = { x: it.x, z: it.z, title: it.n }; setStartPin(); calcRoute(); });
+  const ito = $('mrto'); ito.oninput = () => showSug(doSearch(ito.value), $('mrsug'), it => { $('mrsug').hidden = true; ito.value = it.n; rState.to = { x: it.x, z: it.z, title: it.n }; pins = pins.filter(p => p.s); pins.push({ x: it.x, y: hAt(it.x, it.z) + 2, z: it.z }); calcRoute(); });
+  if (rState.from) calcRoute(); else $('mrres').innerHTML = '<p style="color:#5f6368;margin:6px 0">Escolha a partida para ver o caminho.</p>';
+}
+function setStartPin() { pins = pins.filter(p => !p.s); if (rState.from) pins.push({ x: rState.from.x, y: hAt(rState.from.x, rState.from.z) + 2, z: rState.from.z, s: true }); }
+function clearRoute() { if (routeMesh) { scene.remove(routeMesh); routeMesh.geometry.dispose(); routeMesh = null; } }
+async function calcRoute() {
+  const out = $('mrres'); if (!rState.from || !rState.to) return; out.textContent = 'Calculando…';
+  await loadRoads(); const s = nearestNode(rState.from.x, rState.from.z, rState.mode), t = nearestNode(rState.to.x, rState.to.z, rState.mode);
+  const lv = rState.avoid ? level : null; let r = dijkstra(s, t, rState.mode, lv), blocked = false;
+  if (!r && lv != null) { r = dijkstra(s, t, rState.mode, null); blocked = true; }
+  clearRoute(); if (!r) { out.innerHTML = '<div class="warn">Não encontrei um caminho entre esses pontos.</div>'; return; }
+  const pts = []; let v = s, Ltot = 0, wetM = 0; const steps = [];
+  for (const ei of r.path) { const e = ROADS.edges[ei], g = e[6], fwd = e[0] === v; const arr = []; for (let i = 0; i < g.length; i += 2) arr.push([g[i], g[i + 1]]); if (!fwd) arr.reverse(); pts.push(...arr); v = fwd ? e[1] : e[0]; Ltot += e[2]; if (e[5] <= level) wetM += e[2];
+    const nm = e[4] >= 0 ? ROADS.names[e[4]] : 'via sem nome'; if (steps.length && steps[steps.length - 1][0] === nm) steps[steps.length - 1][1] += e[2]; else steps.push([nm, e[2]]); }
+  drawRoute(pts);
+  const min = Math.max(1, Math.round(r.time / 60));
+  out.innerHTML = `<b class="big">${min} min</b> · ${nf(Ltot / 1000, 1)} km ${rState.mode === 'car' ? 'de carro' : 'a pé'}
+   ${blocked ? `<div class="warn">Com o rio em ${nf(level, 1)} m, não há caminho só por ruas secas. Este trajeto passa por cerca de ${nf(wetM / 1000, 1)} km de ruas com água.</div>` : (rState.avoid && level >= 15 ? `<p style="color:#188038;margin:6px 0">Caminho só por ruas secas com o rio em ${nf(level, 1)} m.</p>` : '')}
+   <ol>${steps.filter(s => s[1] > 15).slice(0, 14).map(s => `<li>${esc(s[0])} · ${s[1] >= 1000 ? nf(s[1] / 1000, 1) + ' km' : Math.round(s[1] / 10) * 10 + ' m'}</li>`).join('')}</ol>
+   <p style="color:#5f6368;font-size:12px;margin:4px 0">Trajeto aproximado: não considera mão única nem trânsito.</p>`;
+  const cx = (rState.from.x + rState.to.x) / 2, cz = (rState.from.z + rState.to.z) / 2; flyTo(cx, cz, Math.min(9000, Math.max(600, Math.hypot(rState.from.x - rState.to.x, rState.from.z - rState.to.z) * 1.3)), .55);
+}
+function drawRoute(pts) {
+  const w = 5, pos = [], idx = []; for (let i = 0; i < pts.length; i++) { const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; const y = hAt(p[0], p[1]) + 1.6;
+    pos.push(p[0] - dz * w, y, p[1] + dx * w, p[0] + dz * w, y, p[1] - dx * w); if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  routeMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x1a73e8, side: THREE.DoubleSide, depthTest: true, polygonOffset: true, polygonOffsetFactor: -4 })); routeMesh.renderOrder = 5; routeMesh.frustumCulled = false; scene.add(routeMesh);
+}
+
+
+/* ---------- setas de caminhada no nível da rua (estilo Street View) ---------- */
+function edgeGeom(ei) { const e = ROADS.edges[ei]; if (e._p) return e; const g = e[6], p = []; for (let i = 0; i < g.length; i += 2) p.push([g[i], g[i + 1]]); const c = [0]; for (let i = 1; i < p.length; i++) c.push(c[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); e._p = p; e._c = c; return e; }
+function ptAt(ei, d) { const e = edgeGeom(ei), p = e._p, c = e._c; d = cl(d, 0, c[c.length - 1]); let i = 1; while (i < c.length - 1 && c[i] < d) i++; const f = (d - c[i - 1]) / Math.max(1e-6, c[i] - c[i - 1]); return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f]; }
+function snapRoad(x, z) { let best = null, bd = 1e18; for (let ei = 0; ei < ROADS.edges.length; ei++) { const e = ROADS.edges[ei], g = e[6]; if (Math.abs(g[0] - x) > 600 || Math.abs(g[1] - z) > 600) continue; const E = edgeGeom(ei), p = E._p, c = E._c;
+  for (let i = 1; i < p.length; i++) { const ax = p[i - 1][0], az = p[i - 1][1], dx = p[i][0] - ax, dz = p[i][1] - az, L2 = dx * dx + dz * dz || 1; const t = cl(((x - ax) * dx + (z - az) * dz) / L2); const qx = ax + dx * t, qz = az + dz * t, d = (qx - x) ** 2 + (qz - z) ** 2; if (d < bd) { bd = d; best = { e: ei, d: c[i - 1] + Math.sqrt(L2) * t }; } } }
+  return best; }
+function streetOptions() { // direções possíveis a partir da posição atual
+  const s = street; if (!s || s.e == null || !ROADS) return []; const e = ROADS.edges[s.e], L = edgeGeom(s.e)._c.at(-1); const out = [];
+  const add = (ei, from, to) => { const p = ptAt(ei, to), q = ptAt(ei, from); const a = Math.atan2(p[0] - q[0], -(p[1] - q[1])); if (out.some(o => Math.abs(Math.atan2(Math.sin(o.a - a), Math.cos(o.a - a))) < .35)) return; out.push({ a, ei, to }); };
+  const atNode = s.d < 4 ? e[0] : s.d > L - 4 ? e[1] : -1;
+  if (atNode < 0) { add(s.e, s.d, Math.min(L, s.d + 14)); add(s.e, s.d, Math.max(0, s.d - 14)); }
+  else for (const ei of RG[atNode]) { const E = ROADS.edges[ei], LL = edgeGeom(ei)._c.at(-1); if (E[0] === atNode) add(ei, 0, Math.min(LL, 14)); else add(ei, LL, Math.max(0, LL - 14)); }
+  return out;
+}
+let chevEls = [];
+function hideChevrons() { chevEls.forEach(c => c.remove()); chevEls = []; }
+function drawChevrons() {
+  if (!street || street.walk) { hideChevrons(); return; } const opts = streetOptions(); const r = $('mapa').getBoundingClientRect();
+  while (chevEls.length < opts.length) { const b = document.createElement('button'); b.className = 'chev'; b.setAttribute('aria-label', 'Andar nesta direção'); b.innerHTML = '<svg viewBox="0 0 40 40" width="70" height="70" aria-hidden="true"><path d="M8 26 L20 12 L32 26 L27 30 L20 22 L13 30 Z" fill="#fff" stroke="rgba(0,0,0,.45)" stroke-width="2"/></svg>'; $('mapa').appendChild(b); chevEls.push(b); }
+  while (chevEls.length > opts.length) chevEls.pop().remove();
+  const g = hAt(street.x, street.z);
+  opts.forEach((o, i) => { const b = chevEls[i]; const x = street.x + Math.sin(o.a) * 6, z = street.z - Math.cos(o.a) * 6; const p = project(x, g + .3, z, r.width, r.height);
+    if (!p) { b.style.display = 'none'; return; } b.style.display = ''; b.style.left = p[0] + 'px'; b.style.top = p[1] + 'px'; const rel = o.a - street.yaw; b.style.transform = `translate(-50%,-50%) perspective(140px) rotateX(55deg) rotate(${rel}rad)`;
+    b.onclick = () => walkTo(o.ei, o.to); });
+}
+function walkTo(ei, d) { const p = ptAt(ei, d); street.walk = { x: p[0], z: p[1], e: ei, d }; hideChevrons(); }
+function walkToPoint(x, z) { const sn = snapRoad(x, z); street.walk = { x, z, e: sn ? sn.e : null, d: sn ? sn.d : 0, free: true }; hideChevrons(); }
+
+/* ---------- modo rua ---------- */
+let street = null; const keys = new Set();
+function enterStreet(x, z) {
+  const go = () => { let px = x, pz = z, se = null, sd = 0; if (ROADS) { const sn = snapRoad(x, z); if (sn) { se = sn.e; sd = sn.d; [px, pz] = ptAt(se, sd); } }
+    street = { x: px, z: pz, e: se, d: sd, yaw: (() => { if (se == null) return 0; const a = ptAt(se, sd + 3), b = ptAt(se, sd - 3); return Math.atan2(a[0] - b[0], -(a[1] - b[1])); })(), pitch: .02 };
+    ctl.enabled = false; $('mstreet').hidden = false; $('mchip').hidden = true; $('mbasin').hidden = true; $('mpad').hidden = !LOW && !('ontouchstart' in window); $('mcard').hidden = true; $('mroute').hidden = true; $('mstn').textContent = 'Nível da rua · toque nas setas ou no chão para andar, arraste para olhar'; cam.near = .3; cam.updateProjectionMatrix(); fly = null; };
+  if (!ROADS) loadRoads().then(go).catch(go); else go();
+}
+function exitStreet() { if (!street) return; street = null; ctl.enabled = true; $('mstreet').hidden = true; $('mpad').hidden = true; $('mchip').hidden = false; hideChevrons(); applyView(); dirty = true; }
+function streetStep(dt) {
+  const s = street; const sp = keys.has('shift') ? 14 : 6; let f = 0, rgt = 0;
+  if (keys.has('arrowup') || keys.has('w') || keys.has('pf')) f += 1; if (keys.has('arrowdown') || keys.has('s') || keys.has('pb')) f -= 1;
+  if (keys.has('arrowleft') || keys.has('pl')) s.yaw -= dt * 1.4; if (keys.has('arrowright') || keys.has('pr')) s.yaw += dt * 1.4; if (keys.has('a')) rgt -= 1; if (keys.has('d')) rgt += 1;
+  const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+  if (f || rgt) { s.walk = null; s.x += (fx * f - fz * rgt) * sp * dt; s.z += (fz * f + fx * rgt) * sp * dt; s.e = null; s.idle = 0; }
+  else if (s.walk) { const w = s.walk, dx = w.x - s.x, dz = w.z - s.z, L = Math.hypot(dx, dz); const want = Math.atan2(dx, -dz); if (L > 2 && !w.free) { let dy = want - s.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); s.yaw += dy * Math.min(1, dt * 5); }
+    const stp = Math.min(L, dt * 11); if (L > .05) { s.x += dx / L * stp; s.z += dz / L * stp; } if (L < .3) { s.e = w.e; s.d = w.d; s.walk = null; } }
+  else if (s.e == null && ROADS) { s.idle = (s.idle || 0) + dt; if (s.idle > .35) { const sn = snapRoad(s.x, s.z); if (sn) { const p = ptAt(sn.e, sn.d); if (Math.hypot(p[0] - s.x, p[1] - s.z) < 25) { s.e = sn.e; s.d = sn.d; } } s.idle = -1e9; } }
+  const g = hAt(s.x, s.z); const wy = level >= thrAt(s.x, s.z) ? g + Math.max(0, level - relAt(s.x, s.z)) : g; const y = Math.max(g, wy) + 1.7;
+  cam.position.set(s.x, y, s.z); const cp = Math.cos(s.pitch); ctl.target.set(s.x + Math.sin(s.yaw) * cp * 10, y + Math.sin(s.pitch) * 10, s.z - Math.cos(s.yaw) * cp * 10); cam.up.set(0, 1, 0); cam.lookAt(ctl.target);
+  cam.near = .3; cam.far = 9000; cam.updateProjectionMatrix();
+}
+
+
+/* ---------- chuva: radar (últimas 2 h), previsão por sub-bacia e mapa da bacia ---------- */
+let RF = [], rainNow = 0, rOn = true, basinBG = null, basinLab = null, BMETA = null, CITIES = [], bMode = 'r', bAnim = 0, bIdx = 0, radarMeta = null;
+// No Claude a página não pode buscar dados de fora: usa o radar que a tarefa automática grava.
+// Hospedado num site próprio, busca o radar direto do RainViewer a cada 5 minutos.
+const HOSTED = location.protocol.startsWith('http') && !/(claude|anthropic|claudeusercontent|localhost|127\.0\.0\.1)/.test(location.hostname);
+function merc(lat, lon, z) { const n = 2 ** z * 256; return [(lon + 180) / 360 * n, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n]; }
+function dbzOf(r, g, b, a) { if (a < 30) return -99; let best = -99, bd = 1e9; for (let i = 0; i < UBPAL.length; i += 2) { const c = UBPAL[i + 1], cr = c >> 16, cg = (c >> 8) & 255, cb = c & 255; const d = (cr - r) ** 2 + (cg - g) ** 2 + (cb - b) ** 2; if (d < bd) { bd = d; best = UBPAL[i]; } } return best; }
+const mmh = dbz => dbz < 15 ? 0 : Math.pow(Math.pow(10, dbz / 10) / 200, 1 / 1.6);
+const rword = v => v < .2 ? 'sem chuva' : v < 2.5 ? 'chuva fraca' : v < 10 ? 'chuva moderada' : v < 50 ? 'chuva forte' : 'chuva muito forte';
+const hhmm = d => String(d.getHours()).padStart(2, '0') + 'h' + String(d.getMinutes()).padStart(2, '0');
+async function b64bmp(b64) { const bs = atob(b64), u = new Uint8Array(bs.length); for (let i = 0; i < bs.length; i++) u[i] = bs.charCodeAt(i); return createImageBitmap(new Blob([u], { type: 'image/png' })); }
+function rainAtFrame(f) { const [X, Y] = merc(-29.4669, -51.9612, radarMeta.z); const tx = Math.floor(X / 256), ty = Math.floor(Y / 256); const k = radarMeta.x.indexOf(tx); if (k < 0 || ty !== radarMeta.y) return 0;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(f.bmps[k], 0, 0); const px0 = Math.floor(X - tx * 256), py0 = Math.floor(Y - ty * 256); const d = x.getImageData(Math.max(0, px0 - 2), Math.max(0, py0 - 2), 5, 5).data; let mx = -99; for (let i = 0; i < d.length; i += 4) mx = Math.max(mx, dbzOf(d[i], d[i + 1], d[i + 2], d[i + 3])); return mmh(mx); }
+async function initRain() {
+  const rad = LIVE?.rad; RF = [];
+  if (rad && rad.frames?.length) { radarMeta = rad; for (const [t, ims] of rad.frames) RF.push({ t: new Date(t * 1000), bmps: await Promise.all(ims.map(b64bmp)) }); }
+  if (RF.length) rainNow = rainAtFrame(RF[RF.length - 1]);
+  showChip(); dirty = true;
+  if (HOSTED) { liveRadar(); setInterval(liveRadar, 5 * 60 * 1000); }
+}
+async function liveRadar() { // só roda quando o site está hospedado fora do Claude
+  try {
+    const j = await fetch('https://api.rainviewer.com/public/weather-maps.json').then(r => r.json()); const fr = [];
+    for (const f of j.radar.past.slice(-13)) { const bmps = []; for (const x of [22, 23]) { const im = await new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = `${j.host}${f.path}/256/6/${x}/37/2/1_0.png`; }); bmps.push(await createImageBitmap(im)); } fr.push({ t: new Date(f.time * 1000), bmps }); }
+    radarMeta = { z: 6, x: [22, 23], y: 37 }; RF = fr; rainNow = rainAtFrame(RF[RF.length - 1]); showChip(true); if (!$('mbasin').hidden) drawBasin(); dirty = true;
+  } catch (e) { /* sem conexão com o radar: fica com o último */ }
+}
+function showChip(live) {
+  const c = $('mchip'); if (!RF.length) { c.hidden = false; c.innerHTML = '<i>🌧</i> Bacia · onde chove'; return; }
+  const t = RF[RF.length - 1].t; c.hidden = false;
+  c.innerHTML = `<i>${rainNow >= .2 ? '🌧' : '⛅'}</i> Lajeado: ${rword(rainNow)}${rainNow >= .2 ? ` · ${nf(rainNow, rainNow < 10 ? 1 : 0)} mm/h` : ''} <span style="color:#5f6368;font-weight:500">· radar ${hhmm(t)}${live ? ' · ao vivo' : ''}</span>`;
+}
+async function openBasin() {
+  const p = $('mbasin'); p.hidden = false; $('mlayers').hidden = true;
+  if (!basinBG) { try { const [bg, lab, bm, cs] = await Promise.all([loadImg('basin_tex_s.webp'), loadImg('basin_lab.webp'), loadJSON('basin_meta.json'), CITIES.length ? CITIES : loadJSON('cities.json')]); basinBG = bg; BMETA = bm; CITIES = cs; const d = px(lab); basinLab = { d, W: lab.width, H: lab.height }; buildBasinOverlay(); } catch (e) { $('mbst').textContent = 'Mapa da bacia indisponível.'; return; } }
+  drawBasin(); bAnim = 0; bIdx = Math.max(0, RF.length - 1);
+}
+let basinEdge = null, unitCent = [];
+function buildBasinOverlay() { // contornos das sub-bacias, feitos uma vez só
+  const { d, W, H } = basinLab; const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); const img = x.createImageData(W, H); const u = (i, j) => Math.round(d[(j * W + i) * 4] / 30) - 1;
+  const S = Array.from({ length: 8 }, () => [0, 0, 0]);
+  for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const a = u(i, j); if (a >= 0) { S[a][0] += i; S[a][1] += j; S[a][2]++; } if (a !== u(i + 1, j) || a !== u(i, j + 1)) { const q = (j * W + i) * 4; img.data[q] = img.data[q + 1] = img.data[q + 2] = 255; img.data[q + 3] = a < 0 || u(i + 1, j) < 0 || u(i, j + 1) < 0 ? 230 : 120; } }
+  x.putImageData(img, 0, 0); basinEdge = c; unitCent = S.map(s => s[2] ? [s[0] / s[2] / W, s[1] / s[2] / H] : null);
+}
+function fcolor(mm) { const s = [[5, '#9fd3f0'], [15, '#4aa8e8'], [30, '#1a6fd6'], [60, '#f5c542'], [100, '#f08a24'], [150, '#d9322b']]; let c = null; for (const [t, cc] of s) if (mm >= t) c = cc; return c; }
+function drawBasin() {
+  if (!basinBG) return; const c = $('mbc'), x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H);
+  x.drawImage(basinBG, 0, 0, W, H); x.fillStyle = 'rgba(8,16,20,.28)'; x.fillRect(0, 0, W, H);
+  const Z = 8, [ax, ay] = merc(BMETA.nw[0], BMETA.nw[1], Z), [bx, by] = merc(BMETA.se[0], BMETA.se[1], Z), sx = W / (bx - ax), sy = H / (by - ay);
+  const sel = simUnits();
+  if (bMode === 'r') {
+    const f = RF[bIdx];
+    if (f) { const s = 2 ** (Z - radarMeta.z); x.globalAlpha = .9; for (let k = 0; k < radarMeta.x.length; k++) x.drawImage(f.bmps[k], (radarMeta.x[k] * 256 * s - ax) * sx, (radarMeta.y * 256 * s - ay) * sy, 256 * s * sx, 256 * s * sy); x.globalAlpha = 1; }
+    $('mbl').innerHTML = `<span><i style="background:#88ddee"></i>fraca</span><span><i style="background:#0077aa"></i>moderada</span><span><i style="background:#f5c542"></i>forte</span><span><i style="background:#d9322b"></i>muito forte</span><span style="color:#5f6368">${f ? 'Radar ' + hhmm(f.t) + (RF.length > 1 ? ' · animação das últimas 2 h' : '') : 'Sem radar nesta atualização'}</span>`;
+  } else {
+    const hrs = +bMode, R = LIVE?.rain?.h || [];
+    const tot = R.map(a => a.slice(0, hrs).reduce((p, v) => p + v, 0));
+    const { d, W: LW, H: LH } = basinLab; const img = x.getImageData(0, 0, W, H);
+    for (let j = 0; j < H; j += 1) for (let i = 0; i < W; i += 1) { const u = Math.round(d[(Math.floor(j * LH / H) * LW + Math.floor(i * LW / W)) * 4] / 30) - 1; if (u < 0) continue; const col = fcolor(tot[u] || 0); if (!col) continue; const q = (j * W + i) * 4; const r = parseInt(col.slice(1, 3), 16), g = parseInt(col.slice(3, 5), 16), b = parseInt(col.slice(5, 7), 16); img.data[q] = img.data[q] * .45 + r * .55; img.data[q + 1] = img.data[q + 1] * .45 + g * .55; img.data[q + 2] = img.data[q + 2] * .45 + b * .55; }
+    x.putImageData(img, 0, 0);
+    x.font = '700 22px "Barlow Condensed", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    unitCent.forEach((p, u) => { if (!p) return; const t = Math.round(tot[u] || 0) + ' mm'; x.lineWidth = 4; x.strokeStyle = 'rgba(0,0,0,.75)'; x.strokeText(t, p[0] * W, p[1] * H); x.fillStyle = '#fff'; x.fillText(t, p[0] * W, p[1] * H); });
+    x.textAlign = 'left';
+    $('mbl').innerHTML = `<span style="color:#5f6368">Chuva prevista (MET Norway) somada em cada sub-bacia:</span><span><i style="background:#9fd3f0"></i>5</span><span><i style="background:#4aa8e8"></i>15</span><span><i style="background:#1a6fd6"></i>30</span><span><i style="background:#f5c542"></i>60</span><span><i style="background:#f08a24"></i>100</span><span><i style="background:#d9322b"></i>150 mm</span>`;
+  }
+  if (basinEdge) x.drawImage(basinEdge, 0, 0, W, H);
+  if (sel && levelMode === 'sim') { const { d, W: LW, H: LH } = basinLab; x.fillStyle = 'rgba(26,115,232,.28)'; for (let j = 0; j < H; j += 3) for (let i = 0; i < W; i += 3) { const u = Math.round(d[(Math.floor(j * LH / H) * LW + Math.floor(i * LW / W)) * 4] / 30) - 1; if (u >= 0 && sel.includes(u)) x.fillRect(i, j, 3, 3); } }
+  x.font = '600 17px Barlow, sans-serif'; x.textBaseline = 'middle';
+  for (const ct of CITIES) { const L = ct.n === 'Lajeado', on = SIM.sel.has(CITIES.indexOf(ct)); if (!L && !on && !['Caxias do Sul', 'Bento Gonçalves', 'Vacaria', 'Passo Fundo', 'Encantado', 'Muçum', 'Guaporé', 'Soledade', 'São Francisco de Paula', 'Bom Jesus', 'Nova Prata', 'Serafina Corrêa', 'Arvorezinha', 'Estrela'].includes(ct.n)) continue;
+    const cx = ct.x * W, cy = ct.y * H; x.fillStyle = L ? '#ffd54f' : on ? '#8ab4f8' : '#fff'; x.beginPath(); x.arc(cx, cy, L ? 7 : 4.5, 0, 7); x.fill(); x.lineWidth = 3; x.strokeStyle = 'rgba(0,0,0,.75)'; x.strokeText(ct.n, cx + 9, cy); x.fillText(ct.n, cx + 9, cy); }
+  // postos da ANA
+  const ob = LIVE?.obs || []; $('mbst').innerHTML = ob.length ? `<table><tr><td><b>Postos da ANA</b></td><td class="n"><b>Chuva 24 h</b></td><td class="n"><b>Rio agora</b></td></tr>${ob.map(o => `<tr><td>${esc(o.name)} <span style="color:#5f6368">· ${esc(o.river)}</span></td><td class="n">${nf(o.r24, 0)} mm</td><td class="n">${nf(o.last, 2)} m ${o.trend > 0.5 ? '↑' : o.trend < -0.5 ? '↓' : '→'}</td></tr>`).join('')}</table>` : '';
+}
+function rainAt3D() { if (levelMode === 'sim' && SIM.series) { const t = SIM.t | 0, us = simUnits(); return us && (us.includes(7) || us.includes(6)) ? M_().hyeto(SIM.mm, SIM.dur, 0, t) : 0; } return rainNow; }
+
+/* ---------- simulador no mapa: chove em tal cidade, quanto tempo a cheia leva para chegar ---------- */
+const SIM = { sel: new Set(), mm: 120, dur: 24, h0: 13, series: null, t: 0, play: false, P: null };
+const M_ = () => window.TaquariModel;
+const UNAME = ['Campos de Cima da Serra', 'Rio Turvo', 'Serra (Médio Antas)', 'Rio Carreiro', 'Rio Guaporé', 'Muçum–Encantado', 'Rio Forqueta', 'Encantado–Lajeado'];
+function simUnits() { if (!SIM.sel.size) return null; if (SIM.sel.has('all')) return [0, 1, 2, 3, 4, 5, 6, 7]; return [...new Set([...SIM.sel].map(i => CITIES[i].u - 1))]; }
+const fmtH = h => h < 48 ? Math.round(h) + ' h' : Math.floor(h / 24) + ' dias e ' + Math.round(h % 24) + ' h';
+async function initSim() {
+  if (!CITIES.length) CITIES = await loadJSON('cities.json'); if (!SIM.P) SIM.P = await loadJSON('params.json');
+  const box = $('mscity'); if (!box.childElementCount) {
+    box.innerHTML = '<button data-v="all" aria-pressed="false">Toda a bacia</button>' + CITIES.map((c, i) => [c.n, i]).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR')).map(([n, i]) => `<button data-v="${i}" aria-pressed="false">${esc(n)}</button>`).join('');
+    box.onclick = e => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v === 'all' ? 'all' : +b.dataset.v; if (v === 'all') { SIM.sel = SIM.sel.has('all') ? new Set() : new Set(['all']); } else { SIM.sel.delete('all'); SIM.sel.has(v) ? SIM.sel.delete(v) : SIM.sel.add(v); } markSim(); runSim(true); };
+    const cx = CITIES.findIndex(c => c.n === 'Caxias do Sul'); if (!SIM.sel.size && cx >= 0) SIM.sel.add(cx);
+  }
+  SIM.h0 = Math.round(nowLevel() * 10) / 10; $('msh0').value = SIM.h0; markSim(); runSim(true);
+}
+function markSim() { $('mscity').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === 'all' ? SIM.sel.has('all') : SIM.sel.has(+b.dataset.v))); $('msmmv').textContent = SIM.mm + ' mm'; $('msh0v').textContent = nf(SIM.h0, 1) + ' m'; $('msdur').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === SIM.dur)); }
+function runSim(play) {
+  const M = M_(); const us = simUnits(); if (!M || !SIM.P) return;
+  if (!us) { SIM.series = null; $('msres').innerHTML = 'Escolha onde chove para ver quanto tempo a água leva para chegar a Lajeado.'; drawSimChart(); return; }
+  const P = PREVLV(); const theta = cl(Math.max(P ? P.th0 : .5, .5 + (SIM.h0 - 14) * .05), .2, .95);
+  const sim = M.makeSim(theta, SIM.P), T = 240, out = [];
+  for (let t = 0; t < T; t++) out.push(sim.step([0, 1, 2, 3, 4, 5, 6, 7].map(u => us.includes(u) ? M.hyeto(SIM.mm, SIM.dur, 0, t) : 0)));
+  const qOf = h => h >= 13.6 ? M.qFromLevel(h) : cl(h - 12.6) * M.qFromLevel(13.6); const dQ = qOf(SIM.h0) - out[0].Q;
+  SIM.series = out.map((r, t) => M.levelFromQ(Math.max(1, r.Q + dQ * Math.exp(-t / 72))));
+  const hs = SIM.series, h0 = hs[0]; let pk = 0, tp = 0; hs.forEach((v, t) => { if (v > pk) { pk = v; tp = t; } });
+  const rise = hs.findIndex(v => v > h0 + .2); const [st, col] = stTxt(pk);
+  const when = c => { if (h0 >= c) return 'já está'; const k = hs.findIndex(v => v >= c); return k < 0 ? 'não chega' : fmtH(k); };
+  const where = SIM.sel.has('all') ? 'toda a bacia' : [...SIM.sel].map(i => CITIES[i].n).join(', ');
+  $('msres').style.background = pk >= 19 ? '#fce8e6' : pk >= 17 ? '#feefe3' : pk >= 15 ? '#fef7e0' : '#e6f4ea';
+  $('msres').innerHTML = `<b class="big" style="color:${col}">${pk > h0 + .2 ? `Rio sobe até ${nf(pk, 1)} m em ${fmtH(tp)}` : 'O rio quase não sobe'} · ${st}</b>
+    ${SIM.mm} mm em ${SIM.dur} h em ${esc(where)}. ${rise < 0 ? '' : `A água começa a subir em Lajeado <b>${fmtH(rise)}</b> depois do início da chuva.`}
+    <div class="k"><span>Atenção 15 m<b>${when(15)}</b></span><span>Alerta 17 m<b>${when(17)}</b></span><span>Inundação 19 m<b style="color:${pk >= 19 ? '#c5221f' : 'inherit'}">${when(19)}</b></span></div>`;
+  $('mst').max = Math.min(239, Math.max(48, Math.ceil(tp * 1.6))); SIM.t = 0; $('mst').value = 0;
+  if (play) { SIM.play = !reduce; $('msplay').textContent = SIM.play ? '❚❚' : '▶'; }
+  applySimT(); drawSimChart(); if (!$('mbasin').hidden) drawBasin();
+}
+function applySimT() { if (!SIM.series) return; const t = Math.min(SIM.series.length - 1, SIM.t | 0); level = SIM.series[t]; $('mstl').textContent = fmtH(t) + ' depois'; showLevel(); $('mlv').textContent = nf(level, 2) + ' m'; drawSimChart(); }
+function drawSimChart() {
+  const c = $('msc'), x = c.getContext('2d'), W = c.width, H = c.height; x.clearRect(0, 0, W, H); const hs = SIM.series; if (!hs) return;
+  const n = +$('mst').max + 1, lo = Math.min(12.5, ...hs.slice(0, n)), hi = Math.max(20, ...hs.slice(0, n)) + .5; const X = t => t / (n - 1) * W, Y = h => H - (h - lo) / (hi - lo) * (H - 8) - 4;
+  for (const [lv, cc] of [[15, '#f2c94c'], [17, '#f2994a'], [19, '#eb5757']]) { x.strokeStyle = cc; x.setLineDash([6, 5]); x.lineWidth = 2; x.beginPath(); x.moveTo(0, Y(lv)); x.lineTo(W, Y(lv)); x.stroke(); }
+  x.setLineDash([]); x.strokeStyle = '#1a73e8'; x.lineWidth = 4; x.beginPath(); for (let t = 0; t < n; t++) { const y = Y(hs[t]); t ? x.lineTo(X(t), y) : x.moveTo(0, y); } x.stroke();
+  const tt = SIM.t | 0; x.fillStyle = '#1a73e8'; x.beginPath(); x.arc(X(tt), Y(hs[tt]), 7, 0, 7); x.fill();
+}
+let rainGeo = null, rainLines = null, rainPts = [], lastWet = -1;
+function ensureRain3D() { if (rainLines) return; const N = LOW ? 2500 : 6000; rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)); rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xdde8f0, transparent: true, opacity: .55, fog: true })); rainLines.frustumCulled = false; scene.add(rainLines); for (let i = 0; i < N; i++) rainPts.push({ x: Math.random() - .5, z: Math.random() - .5, y: Math.random(), s: .8 + Math.random() * .4 }); }
+function rainStep(dt) {
+  const mm = rOn ? rainAt3D() : 0; const wet = cl(mm / 12, 0, .8); if (wet !== lastWet) { lastWet = wet; for (const t of tiles.values()) t.u.wet.value = wet; wallMat.uniforms.wet.value = wet; dirty = true; }
+  if (mm < .2) { if (rainLines && rainLines.visible) { rainLines.visible = false; dirty = true; } return false; } ensureRain3D(); rainLines.visible = true;
+  const dist = cam.position.distanceTo(ctl.target), box = cl(dist * 1.2, 60, 1500), hgt = box * .8, n = Math.round(cl(mm / 20, .15, 1) * rainPts.length), pos = rainGeo.attributes.position.array, c = street ? cam.position : ctl.target; const L = Math.max(1.2, box / 60);
+  for (let i = 0; i < n; i++) { const p = rainPts[i]; p.y -= dt * 9 / hgt * 3 * p.s; if (p.y < 0) { p.y += 1; p.x = Math.random() - .5; p.z = Math.random() - .5; } const X = c.x + p.x * box, Z = c.z + p.z * box, Y = c.y - box * .1 + p.y * hgt; pos.set([X, Y, Z, X + L * .08, Y + L, Z], i * 6); }
+  rainGeo.setDrawRange(0, n * 2); rainGeo.attributes.position.needsUpdate = true; return true;
+}
+
+/* ---------- controles ---------- */
+function msg(t, ms = 3500) { const m = $('mmsg'); m.textContent = t; m.hidden = false; clearTimeout(msg.t); msg.t = setTimeout(() => m.hidden = true, ms); }
+const ray = new THREE.Raycaster(), mv2 = new THREE.Vector2();
+function pickAt(ev) {
+  const r = $('mgl').getBoundingClientRect(); mv2.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(mv2, cam);
+  const objs = []; for (const t of tiles.values()) if (t.mesh.geometry.boundingSphere && ray.ray.intersectsSphere(t.mesh.geometry.boundingSphere)) objs.push(t.mesh);
+  if (bOn) for (const b of blocks.values()) if (b.group) b.group.children.forEach(c => { if (c.userData.kind === 'b') objs.push(c); });
+  const h = ray.intersectObjects(objs, false)[0]; if (!h) return null; return h;
+}
+function wire() {
+  const cv = $('mgl'); let down = null;
+  cv.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; if (street) { street.drag = [e.clientX, e.clientY, street.yaw, street.pitch]; cv.setPointerCapture(e.pointerId); } });
+  cv.addEventListener('pointermove', e => { if (street && street.drag) { const [x0, y0, yw, pt] = street.drag; street.yaw = yw - (e.clientX - x0) * .005; street.pitch = cl(pt + (e.clientY - y0) * .004, -1.2, 1.2); } });
+  cv.addEventListener('pointerup', e => { if (street) street.drag = null; if (!down) return; const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]); const dt = performance.now() - down[2]; down = null; if (moved > 6 || dt > 600) return;
+    if (street) { const h = pickAt(e); if (h && h.object.userData.kind !== 'b' && Math.hypot(h.point.x - street.x, h.point.z - street.z) < 90) walkToPoint(h.point.x, h.point.z); return; }
+    const h = pickAt(e); if (!h) return; const p = h.point;
+    if (rState.pickMode) { rState.pickMode = false; rState.from = { x: p.x, z: p.z, title: nearestAddr(p.x, p.z) || 'Ponto marcado no mapa' }; setStartPin(); openRoute(rState.to); return; }
+    if (h.object.userData.kind === 'b') { let best = null, bd = 1e9; for (const b of BLDS) { const d = (b.x - p.x) ** 2 + (b.z - p.z) ** 2; if (d < bd) { bd = d; best = b; } } selectPoint(p.x, p.z, { bld: best, noFly: true, title: 'Prédio' }); }
+    else selectPoint(p.x, p.z, { noFly: true }); });
+  addEventListener('keydown', e => { if (!active) return; if (e.target.tagName === 'INPUT') return; const k = e.key.toLowerCase(); if (street) { keys.add(k); if (k === 'escape') exitStreet(); if (k.startsWith('arrow')) e.preventDefault(); } });
+  addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+  $('mpad').querySelectorAll('button').forEach(b => { const k = 'p' + b.dataset.k; b.addEventListener('pointerdown', () => keys.add(k)); ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, () => keys.delete(k))); });
+  $('mstx').onclick = exitStreet;
+  const q = $('mq');
+  q.addEventListener('input', () => { $('mqx').hidden = !q.value; showSug(doSearch(q.value), $('msug'), pickResult); });
+  q.addEventListener('keydown', e => { const box = $('msug'); const bs = box.querySelectorAll('button'); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!bs.length) return; sugOn = (sugOn + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length; bs.forEach((b, i) => b.classList.toggle('on', i === sugOn)); } else if (e.key === 'Enter') { const it = sugItems[Math.max(0, sugOn)]; if (it) pickResult(it); } else if (e.key === 'Escape') box.hidden = true; });
+  $('mqx').onclick = () => { q.value = ''; $('mqx').hidden = true; $('msug').hidden = true; closeCard(); q.focus(); };
+  $('mrbtn').onclick = () => openRoute(sel || rState.to);
+  $('mzin').onclick = () => dolly(.55); $('mzout').onclick = () => dolly(1.8);
+  $('mcomp').onclick = () => animTo({ head: 0, tilt: V.tilt }, .6);
+  $('mtilt').onclick = () => { const top = V.tilt < .1; animTo({ tilt: top ? .8 : 0 }, .7); $('mtilt').textContent = top ? '2D' : '3D'; };
+  $('mhome').onclick = () => flyTo(-200, 150, 1700, .85);
+  $('mlay').onclick = () => $('mlayers').hidden = !$('mlayers').hidden;
+  $('ly-b').onchange = e => { bOn = e.target.checked; applyLayerVis(); dirty = true; }; $('ly-t').onchange = e => { tOn = e.target.checked; applyLayerVis(); dirty = true; };
+  $('ly-w').onchange = e => { waterOn = e.target.checked; updateLOD(); dirty = true; };
+  $('ly-n').onchange = e => { nOn = e.target.checked; dirty = true; }; $('ly-p').onchange = e => { pOn = e.target.checked; dirty = true; };
+  $('ly-r').onchange = e => { rOn = e.target.checked; dirty = true; };
+  $('mlseg').onclick = e => { const b = e.target.closest('button'); if (b) setLevelMode(b.dataset.v); };
+  $('msmm').oninput = () => { SIM.mm = +$('msmm').value; markSim(); runSim(false); };
+  $('msh0').oninput = () => { SIM.h0 = +$('msh0').value; markSim(); runSim(false); };
+  $('msdur').onclick = e => { const b = e.target.closest('button'); if (!b) return; SIM.dur = +b.dataset.v; markSim(); runSim(true); };
+  $('mst').oninput = () => { SIM.t = +$('mst').value; SIM.play = false; $('msplay').textContent = '▶'; applySimT(); };
+  $('msplay').onclick = () => { if (!SIM.series) return; if (!SIM.play && SIM.t >= +$('mst').max) SIM.t = 0; SIM.play = !SIM.play; $('msplay').textContent = SIM.play ? '❚❚' : '▶'; };
+  $('mchip').onclick = openBasin; $('mbtnb').onclick = () => $('mbasin').hidden ? openBasin() : ($('mbasin').hidden = true);
+  $('mbx').onclick = () => $('mbasin').hidden = true;
+  $('mbseg').onclick = e => { const b = e.target.closest('button'); if (!b) return; bMode = b.dataset.v; $('mbseg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); drawBasin(); };
+  document.addEventListener('pointerdown', e => { if (!$('mbasin').hidden && !e.target.closest('#mbasin,#mchip,#mbtnb') && e.target.id !== 'mgl') {} if (!$('mlayers').hidden && !e.target.closest('#mlayers,#mlay')) $('mlayers').hidden = true; if (!e.target.closest('#msearch,#msug')) $('msug').hidden = true; });
+}
+function dolly(f) { zoomAt(null, null, f); }
+
+/* ---------- laço ---------- */
+let last = 0, clock = 0, lodT = 0, blkT = 0, labT2 = 0, waterT = 0, labDirty = true; const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// resolução adaptativa: baixa um pouco a nitidez quando o aparelho não acompanha e volta quando sobra fôlego
+let frameAvg = 16, prMax = 0, prNow = 0, adaptT = 0;
+function adapt(ms, dt) { frameAvg = frameAvg * .9 + (dt * 1000) * .1; adaptT += dt; if (adaptT < 1.2) return; adaptT = 0; if (!prMax) { prMax = R.getPixelRatio(); prNow = prMax; }
+  if (frameAvg > 34 && prNow > .9) { prNow = Math.max(.85, prNow - .25); R.setPixelRatio(prNow); resize(); } else if (frameAvg < 18 && prNow < prMax) { prNow = Math.min(prMax, prNow + .25); R.setPixelRatio(prNow); resize(); } }
+function loop(now) {
+  if (!active) return;
+  const dt = Math.min(.05, (now - last) / 1000); last = now; clock += dt;
+  if (street) { streetStep(dt); dirty = true; } else stepNav(dt);
+  wallMat.uniforms.cam.value.copy(cam.position); waterMat.uniforms.cam.value.copy(cam.position);
+  lodT += dt; if ((dirty && lodT > .12) || lodT > .5 || pendingRefresh) { lodT = 0; pendingRefresh = false; updateLOD(); }
+  blkT += dt; if (blkT > (interacting ? 2 : .8)) { blkT = 0; ensureBlocksNear(false); }
+  if (!$('mbasin').hidden && bMode === 'r' && RF.length > 1) { bAnim += dt; if (bAnim > (bIdx === RF.length - 1 ? 1.8 : .4)) { bAnim = 0; bIdx = (bIdx + 1) % RF.length; drawBasin(); } }
+  if (SIM.play && SIM.series) { SIM.t += dt * 8; const mx = +$('mst').max; if (SIM.t >= mx) { SIM.t = mx; SIM.play = false; $('msplay').textContent = '▶'; } $('mst').value = SIM.t | 0; if ((SIM.t | 0) !== SIM.lastT) { SIM.lastT = SIM.t | 0; applySimT(); } }
+  const raining = rainStep(dt);
+  // desenha só quando algo mudou; a água anima a ~15 quadros/s quando aparece na tela
+  let waterVis = false; for (const t of tiles.values()) if (t.water && t.water.visible && t.d < 3000) { waterVis = true; break; }
+  waterT += dt; const waterTick = waterVis && !reduce && waterT > 1 / 15;
+  if (dirty || raining || waterTick) {
+    if (waterTick) waterT = 0; waterMat.uniforms.time.value = clock;
+    const t0 = performance.now(); R.render(scene, cam); adapt(performance.now() - t0, dt); dirty = false; labDirty = true;
+  }
+  labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
+  requestAnimationFrame(loop);
+}
+window.__MAPA_DBG = () => ({ V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, get level() { return level; } });
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();

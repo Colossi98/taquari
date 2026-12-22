@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taquari 3D</title>
+<meta name="claude:search" content="Painel do nível do Rio Taquari em Lajeado (RS): o nível medido agora e a previsão para daqui a 3 e 6 dias, em linguagem simples. A pessoa busca uma rua, bairro ou lugar e vê a partir de que nível a água chega ali e se estará alagado. Mapa 3D com imagem de satélite, ruas e a água desenhada sobre a cidade. Parecido com um app de alerta de enchente ou de previsão do tempo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0b1316;--panel:#111c20;--panel2:#172529;--line:#25373d;--ink:#e9eff0;--mut:#9fb2b7;--clay:#d39a5c;--water:#5fb7d4;--ok:#6fcf97;--yel:#f2c94c;--org:#f2994a;--red:#eb5757}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3,.num{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:700}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.shell{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{margin:0;font-size:30px;line-height:1.05}
+header p{margin:0;color:var(--mut);font-size:14px;flex:1 1 260px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{background:none;border:1px solid var(--line);border-radius:9px;padding:8px 13px;min-height:40px;font-size:15px}
+nav button[aria-selected=true]{background:var(--clay);border-color:var(--clay);color:#1c1208;font-weight:600}
+</style>
+<div class="shell">
+<header>
+  <h1>Rio Taquari em Lajeado</h1>
+  <p>O nível do rio agora e o que deve acontecer nos próximos dias, com medição da ANA e previsão de chuva.</p>
+  <nav role="tablist" aria-label="Seções">
+    <button role="tab" id="t-prev" aria-selected="true">Previsão</button>
+    <button role="tab" id="t-sim" aria-selected="false">Simulador</button>
+    <button role="tab" id="t-metodo" aria-selected="false">Como funciona</button>
+  </nav>
+</header>
+
+<style>
+.app{display:grid;grid-template-columns:minmax(0,1fr) 440px;min-height:0}
+.stage{position:relative;min-height:0;background:linear-gradient(180deg,#0c1820 0%,#1d3340 45%,#4a6472 78%,#5d7884 100%)}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:absolute;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none;right:12px}
+.hud>div{background:rgba(8,14,16,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:6px 11px;line-height:1.1}
+.hud small{display:block;color:var(--mut);font-size:12px}
+.hud b{font:700 22px/1.1 "Barlow Condensed",sans-serif}
+#hud-level b{font-size:30px}
+.tip{position:absolute;pointer-events:none;background:rgba(8,14,16,.92);border:1px solid var(--line);border-radius:10px;padding:8px 11px;font-size:14px;max-width:300px;line-height:1.35;z-index:5}
+.tip b{font-family:"Barlow Condensed",sans-serif;font-size:18px}
+.lab{position:absolute;transform:translate(-50%,-100%);pointer-events:none;font:600 13px Barlow,sans-serif;color:#fff;text-shadow:0 1px 3px #000,0 0 8px rgba(0,0,0,.8);white-space:nowrap}
+.lab.city::after{content:"";display:block;width:6px;height:6px;border-radius:50%;background:#fff;margin:2px auto 0;box-shadow:0 0 0 2px rgba(0,0,0,.5)}
+.lab.river{font-style:italic;color:#bfe7f5}
+.lab.gauge{color:#ffd29b}
+.lab.big{font-size:15px}
+.attr{position:absolute;left:8px;bottom:62px;font-size:11px;color:rgba(255,255,255,.6);pointer-events:auto;max-width:70%}
+.attr a{color:inherit}
+.legend{position:absolute;right:12px;bottom:66px;background:rgba(8,14,16,.78);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;display:grid;gap:3px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.timeline{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;padding:8px 12px;background:rgba(8,14,16,.86);border-top:1px solid var(--line)}
+.timeline input[type=range]{flex:1;accent-color:var(--clay);height:30px}
+.timeline .num{font-size:20px;min-width:118px}
+.tbtn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;min-width:44px;min-height:40px;padding:0 10px}
+.tbtn[aria-pressed=true]{background:var(--clay);color:#1c1208;border-color:var(--clay)}
+#speed{background:var(--panel2);border:1px solid var(--line);border-radius:9px;min-height:40px;padding:0 6px}
+.banner{position:absolute;left:50%;top:70px;transform:translateX(-50%);background:rgba(8,14,16,.9);border:1px solid var(--clay);border-radius:12px;padding:10px 16px;max-width:min(560px,92%);font-size:15px;z-index:6}
+.loading{position:absolute;inset:0;display:grid;place-items:center;background:#0a1114;z-index:9;text-align:center;padding:20px}
+.loading h2{font-size:34px;margin:0 0 6px}
+.loading p{color:var(--mut);margin:0}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;width:min(360px,80vw);margin:14px auto 0}
+.bar i{display:block;height:100%;width:0;background:var(--clay)}
+@media(max-width:600px){.legend{bottom:auto;top:132px;right:8px;font-size:12px}.attr{max-width:92%;font-size:10px}}
+@media(max-width:900px){body{overflow:auto}.shell{height:auto}.app{grid-template-columns:minmax(0,1fr)}.stage{height:68vh}.attr{bottom:62px}}
+</style>
+<div id="mtop"></div>
+<main class="app">
+<section class="stage" id="stage">
+  <canvas id="gl" aria-label="Mapa 3D da bacia do Taquari e de Lajeado"></canvas>
+  <div id="labels"></div>
+  <div class="hud">
+    <div id="hud-level"><small>Rio Taquari em Lajeado</small><b id="h-level">—</b></div>
+    <div><small>Situação</small><b id="h-status">—</b></div>
+    <div id="hud-fc"><small id="h-fcl">Pico previsto</small><b id="h-fc">—</b></div>
+    <div><small>Chuva caindo agora</small><b id="h-rain">—</b></div>
+  </div>
+  <div class="simov" id="simov" hidden></div>
+  <div class="tip" id="tip" hidden></div>
+  <div class="banner" id="banner" hidden></div>
+  <div class="legend" id="legend"></div>
+  <div class="attr">Imagens, ruas e nomes: Esri, Maxar, Earthstar Geographics e comunidade GIS · Relevo de Lajeado: ANADEM (IPH/UFRGS e ANA) · Relevo da bacia: SRTM/NASA · Prédios: Microsoft Building Footprints (ODbL), alturas estimadas · Rio: ANA/SGB · Chuva: MET Norway · Vazão: GloFAS/Copernicus</div>
+  <div class="days" id="daystrip" hidden></div>
+  <div class="timeline" id="timeline">
+    <button class="tbtn" id="play" aria-pressed="false" aria-label="Reproduzir">▶</button>
+    <span class="num" id="tlabel">Dia 1 · 00h</span>
+    <input type="range" id="tslider" min="0" max="239" step="0.1" value="0" aria-label="Tempo da simulação">
+    <select id="speed" aria-label="Velocidade"><option value="3">3 h/s</option><option value="6" selected>6 h/s</option><option value="12">12 h/s</option><option value="24">1 dia/s</option></select>
+  </div>
+  <div class="loading" id="loading"><div><h2>Carregando o Vale do Taquari</h2><p id="ld-txt">relevo, imagem de satélite e rios</p><div class="bar"><i id="ld-bar"></i></div></div></div>
+</section>
+
+<style>
+aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:4px 16px 24px}
+
+.verdict{border-radius:14px;padding:12px 14px;margin:8px 0;background:var(--panel2);border-left:6px solid var(--ok)}
+.verdict b.v{display:block;font:700 30px/1.05 "Barlow Condensed",sans-serif}
+.verdict .pr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;margin-top:8px;font-size:15px}
+.verdict .pr span:nth-child(even){font:700 19px "Barlow Condensed",sans-serif;text-align:right}
+.verdict p{margin:6px 0 0}
+.subnav{display:flex;flex-wrap:wrap;gap:4px;padding:10px 0 2px;position:sticky;top:0;background:var(--panel);z-index:2}
+.subnav button{background:none;border:1px solid var(--line);border-radius:9px;padding:7px 11px;min-height:38px;font-size:14px}
+.subnav button[aria-pressed=true]{background:var(--panel2);border-color:var(--clay);color:var(--clay)}
+.hero{margin:14px 0 8px;padding:14px 16px;border-radius:16px;background:var(--panel2);border-top:6px solid var(--c,var(--ok))}
+.hero small{color:var(--mut);font-size:14px}
+.hero .lvl{font:700 64px/1 "Barlow Condensed",sans-serif;color:var(--c,var(--ok));margin:6px 0 4px}
+.hero .pill,.dl .pill{display:inline-block;border-radius:99px;padding:2px 10px;font-weight:600;font-size:14px;background:var(--c);color:#10181a}
+.hero .tr{margin-left:8px;color:#cfd9db}
+.hero p{font-size:17px;margin:10px 0 0;color:var(--ink)}
+.vbox{border-radius:14px;padding:12px 14px;background:color-mix(in srgb,var(--c,var(--ok)) 16%,var(--panel));border:1px solid color-mix(in srgb,var(--c,var(--ok)) 50%,transparent);font-size:17px}
+.vbox b.vt{font:700 26px/1.1 "Barlow Condensed",sans-serif;display:block;color:var(--c,var(--ok));margin-bottom:4px}
+.vbox b{color:var(--ink)}
+#mtop{display:none}
+@media(max-width:900px){#mtop{display:block;padding:0 16px 8px}#mtop .hero{margin-top:10px}body.prev .hud,body.prev .legend{display:none}.stage{height:58vh}}
+.dlist{display:grid;gap:6px;margin-top:8px}
+.dl{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:2px 10px;align-items:center;text-align:left;background:var(--panel2);border:1px solid transparent;border-radius:12px;padding:9px 10px;width:100%}
+.dl[aria-pressed=true]{border-color:var(--clay);background:#1d2f34}
+.dl .dn{font:700 20px/1 "Barlow Condensed",sans-serif}
+.dl .dn small{display:block;font:500 13px Barlow,sans-serif;color:var(--mut);margin-top:2px}
+.dl .rb2{display:grid;gap:3px;font-size:13px;color:var(--mut)}
+.dl .rb2 div{display:grid;grid-template-columns:52px minmax(0,1fr) 46px;gap:6px;align-items:center}
+.dl .rb2 i{height:7px;border-radius:4px;background:var(--water);display:block}
+.dl .rb2 em{font-style:normal;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+.dl .lv{text-align:right;font:700 21px/1 "Barlow Condensed",sans-serif}
+.dl .lv .pill{font:600 12px Barlow,sans-serif;margin-top:4px}
+.dl .tx{grid-column:1/-1;font-size:14px;color:#cfd9db}
+.up{display:grid;gap:4px}
+.ur{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;padding:7px 4px;border-bottom:1px solid var(--line);font-size:14px}
+.ur b{font-size:15px}.ur span{color:var(--mut)}.ur .v{text-align:right;font:700 18px "Barlow Condensed",sans-serif;color:var(--ink)}
+.search{position:relative;margin:14px 0 4px}
+.search label{display:block;font-weight:600;margin-bottom:6px}
+.search input{width:100%;font-size:17px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#0c1619;color:var(--ink)}
+.search input:focus{border-color:var(--clay);outline:none}
+#sug{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:#0f1a1e;border:1px solid var(--line);border-radius:12px;z-index:20;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+#sug button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 14px;min-height:44px}
+#sug button:hover,#sug button.on{background:var(--panel2)}
+#sug small{display:block;color:var(--mut);font-size:13px}
+.card{margin:10px 0;padding:14px 16px;border-radius:16px;background:var(--panel2);border-left:6px solid var(--c,var(--ok))}
+.card h3{margin:0 0 2px;color:var(--ink);font-size:22px}
+.card .sub{color:var(--mut);font-size:14px;margin:0 0 10px}
+.card .big{font:700 26px/1.15 "Barlow Condensed",sans-serif;color:var(--c,var(--ok));margin:4px 0 8px}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.trio div{background:#0f1b1f;border-radius:10px;padding:8px;border:1px solid transparent}
+.trio div.on{border-color:var(--clay)}
+.trio small{display:block;color:var(--mut);font-size:13px}
+.trio b{font:700 18px/1.15 "Barlow Condensed",sans-serif;display:block}
+.trio span{font-size:13px}
+.hero .rng{font-size:16px;color:#cfd9db;margin-top:4px}
+.mchip{position:absolute;left:12px;top:12px;background:rgba(8,14,16,.8);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:14px;pointer-events:none}
+.mchip b{font-family:"Barlow Condensed",sans-serif;font-size:19px}
+.lab.pin{color:#fff;font-size:14px;background:rgba(8,14,16,.85);padding:3px 8px;border-radius:8px;border:1px solid var(--clay)}
+.lab.pin::after{content:"";position:absolute;left:50%;bottom:-7px;width:2px;height:7px;background:var(--clay)}
+.search{position:relative;margin:10px 0 4px}
+.search label{display:block;font-weight:600;margin-bottom:6px}
+.search input{width:100%;font-size:17px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#0c1619;color:var(--ink)}
+.search input:focus{border-color:var(--clay);outline:none}
+#sug{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:#0f1a1e;border:1px solid var(--line);border-radius:12px;z-index:20;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+#sug button{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 14px;min-height:44px}
+#sug button:hover,#sug button.on{background:var(--panel2)}
+#sug small{display:block;color:var(--mut);font-size:13px}
+.card{margin:12px 0;padding:14px 16px;border-radius:16px;background:var(--panel2);border-left:6px solid var(--c,var(--ok))}
+.card h3{margin:0 0 2px;color:var(--ink);font-size:22px}
+.card .sub{color:var(--mut);font-size:14px;margin:0 0 10px}
+.card .big{font:700 24px/1.15 "Barlow Condensed",sans-serif;color:var(--c,var(--ok));margin:4px 0 8px}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.trio div{background:#0f1b1f;border-radius:10px;padding:8px;border:1px solid transparent}
+.trio div.on{border-color:var(--clay)}
+.trio small{display:block;color:var(--mut);font-size:13px}
+.trio b{font:700 18px/1.15 "Barlow Condensed",sans-serif;display:block}
+.lab.pin{color:#fff;font-size:14px;background:rgba(8,14,16,.85);padding:3px 8px;border-radius:8px;border:1px solid var(--clay)}
+.days{position:absolute;left:0;right:0;bottom:0;display:flex;gap:6px;overflow-x:auto;padding:8px 10px;background:rgba(8,14,16,.86);border-top:1px solid var(--line);scroll-snap-type:x mandatory}
+.days button{flex:none;scroll-snap-align:start;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-height:44px;text-align:left;line-height:1.1}
+.days button b{font:700 17px "Barlow Condensed",sans-serif;display:block}
+.days button small{font-size:12px;color:var(--mut)}
+.days button i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.days button[aria-pressed=true]{border-color:var(--clay);background:#1d2f34}
+aside h2{font-size:24px;margin:14px 0 6px;line-height:1.1}
+aside h3{font-size:18px;margin:16px 0 6px;color:var(--mut);font-weight:600}
+aside p{margin:6px 0;font-size:15px;color:#cfd9db}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button,.seg button{background:var(--panel2);border:1px solid var(--line);border-radius:99px;padding:8px 12px;min-height:40px;font-size:14px}
+.chips button:hover{border-color:var(--clay)}
+.cbox{max-height:176px;overflow-y:auto;padding:2px 2px 4px}
+.simov{position:absolute;left:12px;bottom:66px;max-width:min(460px,calc(100% - 24px));background:rgba(8,14,16,.88);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:1px solid var(--line);border-left:6px solid var(--c,var(--ok));border-radius:14px;padding:10px 14px;z-index:4}
+.simov small{display:block;color:var(--mut);font-size:13px}
+.simov b{font:700 24px/1.15 "Barlow Condensed",sans-serif;color:var(--c,var(--ok));display:block;margin:2px 0 6px}
+.ovk{display:flex;flex-wrap:wrap;gap:6px}
+.ovk span{border-radius:99px;padding:3px 10px;font-size:14px;background:var(--panel2);border:1px solid var(--line)}
+.ovk .y{border-color:var(--yel)}.ovk .o{border-color:var(--org)}.ovk .r{border-color:var(--red)}
+.ovn{margin-top:6px;font-size:14px;color:#cfd9db}.ovn b{font:700 16px "Barlow Condensed",sans-serif;color:var(--ink);display:inline;margin:0}
+body:has(#simov:not([hidden])) .legend{display:none}
+@media(max-width:900px){body:has(#simov:not([hidden])) .hud{display:none}.simov{bottom:62px;padding:8px 12px}.simov b{font-size:20px}}
+.card .kv div{background:#0f1b1f}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button[aria-pressed=true],.chips button.on{background:var(--clay);border-color:var(--clay);color:#1c1208;font-weight:600}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;margin:6px 0}
+.row label{font-size:15px}
+.row output{font:600 17px "Barlow Condensed",sans-serif;color:var(--clay)}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--clay);height:28px;margin:0}
+.big{font:700 46px/1 "Barlow Condensed",sans-serif}
+.cv{width:100%;height:170px;display:block;background:#0c1619;border:1px solid var(--line);border-radius:10px;margin-top:6px}
+.units{display:grid;gap:4px;margin-top:6px}
+.u{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 8px;align-items:center;font-size:14px;padding:5px 6px;border-radius:8px;cursor:pointer}
+.u:hover,.u.hi{background:var(--panel2)}
+.u i{width:12px;height:12px;border-radius:3px}
+.u .rb{grid-column:2/-1;height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+.u .rb span{display:block;height:100%;background:var(--water)}
+.u em{font-style:normal;color:var(--mut);font-variant-numeric:tabular-nums}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 14px;min-height:44px}
+.btn.primary{background:var(--clay);border-color:var(--clay);color:#1c1208;font-weight:600}
+.btn[aria-pressed=true]{background:#2c4a52;border-color:var(--water)}
+.note{font-size:13px!important;color:var(--mut)!important}
+.steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:10px}
+.steps li{background:var(--panel2);border-radius:12px;padding:10px 12px}
+.steps b{font:700 19px/1.15 "Barlow Condensed",sans-serif;display:block}
+.steps p{margin:4px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}
+td.n{text-align:right;font:600 17px "Barlow Condensed",sans-serif;white-space:nowrap}
+.scroll{overflow-x:auto}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.kv div{background:var(--panel2);border-radius:10px;padding:8px 10px}
+.kv small{display:block;color:var(--mut);font-size:13px}
+.kv b{font:700 24px/1.1 "Barlow Condensed",sans-serif}
+details{background:var(--panel2);border-radius:10px;padding:8px 12px;margin-top:8px}
+summary{cursor:pointer;font-weight:600}
+a{color:var(--water)}
+</style>
+<aside id="panel">
+<div class="subnav" id="subnav" hidden>
+  <button data-t="sim">Simular</button><button data-t="busca">Pesquisa</button><button data-t="bacia">Bacia</button><button data-t="lajeado">Lajeado</button><button data-t="porque">Por que enche</button><button data-t="chuva">Quanto precisa chover</button>
+</div>
+<section id="p-prev">
+  <div class="hero" id="pv-hero"><small>Carregando a medição do rio…</small></div>
+  <div class="vbox" id="pv-verdict"></div>
+  <h2>Próximos 7 dias</h2>
+  <p class="note">Toque num dia para ver no mapa até onde a água deve chegar.</p>
+  <div class="seg" id="pv-mode"><button data-v="p50" aria-pressed="true">Mais provável</button><button data-v="p90">Pior cenário</button></div>
+  <div class="dlist" id="pv-days"></div>
+  <h3>Nível do rio: últimos 3 dias e próximos 7</h3>
+  <canvas class="cv" id="c-prev" style="height:200px" aria-label="Nível do rio medido e previsto em Lajeado"></canvas>
+  <p class="note">Linha cheia: medido pela ANA. Linha clara: previsão mais provável. Faixa: do cenário mais seco ao mais chuvoso.</p>
+  <h3>Os rios que chegam a Lajeado</h3>
+  <p class="note">Medição de agora, de cima para baixo. A água destes pontos leva o tempo indicado para chegar à ponte.</p>
+  <div class="up" id="pv-up"></div>
+  <h3>Depois de 7 dias</h3>
+  <p id="pv-long"></p>
+  <p id="pv-clima" class="note"></p>
+  <p class="note" id="pv-src"></p>
+</section>
+<section id="p-bacia">
+  <h2>Pinte a chuva na Serra</h2>
+  <p>Escolha um cenário ou ligue o pincel e arraste sobre o mapa. A chuva cai nas sub-bacias, a onda desce os rios e chega a Lajeado horas ou dias depois.</p>
+  <h3>Cenários</h3>
+  <div class="chips" id="scen"></div>
+  <h3>Solo antes da chuva</h3>
+  <div class="seg" id="soil"><button data-v="0.2">Seco</button><button data-v="0.5" aria-pressed="true">Normal</button><button data-v="0.9">Encharcado</button></div>
+  <p class="note">Solo encharcado devolve quase toda a chuva ao rio. É o fator que mais muda o resultado.</p>
+  <h3>Pincel de chuva</h3>
+  <div class="row"><button class="btn" id="brush" aria-pressed="false">Ligar pincel</button><button class="btn" id="clear">Limpar chuva</button></div>
+  <div class="row"><label for="bi">Intensidade</label><output id="o-bi"></output><input type="range" id="bi" min="2" max="40" step="1" value="10"></div>
+  <div class="row"><label for="bd">Duração de cada pincelada</label><output id="o-bd"></output><input type="range" id="bd" min="3" max="48" step="1" value="12"></div>
+  <h3>Rio Taquari em Lajeado</h3>
+  <canvas class="cv" id="c-level" aria-label="Nível previsto do rio em Lajeado"></canvas>
+  <canvas class="cv" id="c-flow" aria-label="Chuva média e vazões em Muçum, Encantado e Lajeado"></canvas>
+  <h3>Sub-bacias</h3>
+  <div class="units" id="units"></div>
+  <h3>Desafio do alerta</h3>
+  <p>Uma tempestade aleatória começa. Você vê a chuva caindo, mas não a previsão. Emita o alerta de evacuação antes de o rio passar de 19 m, sem alarme falso.</p>
+  <div class="row"><button class="btn primary" id="ch-start">Começar desafio</button><button class="btn" id="ch-alert" disabled>Emitir alerta</button></div>
+  <p id="ch-msg" class="note"></p>
+</section>
+
+<section id="p-sim" hidden>
+  <h2>Simulação</h2>
+  <p>Escolha onde chove, quanto chove e o nível do rio agora. O mapa roda na hora e mostra em quanto tempo a água sobe em Lajeado.</p>
+  <h3>1. Onde vai chover</h3>
+  <div class="chips cbox" id="qs-city"></div>
+  <p class="note" id="qs-where"></p>
+  <h3>2. Quanto vai chover</h3>
+  <div class="row"><label for="qs-mm">Chuva em cada lugar escolhido</label><output id="o-qs-mm"></output><input type="range" id="qs-mm" min="10" max="400" step="5" value="120"></div>
+  <div class="seg" id="qs-dur"><button data-v="12">em 12 h</button><button data-v="24" aria-pressed="true">em 24 h</button><button data-v="48">em 2 dias</button><button data-v="72">em 3 dias</button></div>
+  <h3>3. Nível do rio em Lajeado agora</h3>
+  <div class="row"><label for="qs-lv">Régua da ponte</label><output id="o-qs-lv"></output><input type="range" id="qs-lv" min="13" max="30" step="0.1" value="13"></div>
+  <div class="chips" id="qs-lvq"><button data-v="now">Usar a medição de agora</button></div>
+  <div class="card" id="qs-res"></div>
+  <canvas class="cv" id="c-sim" aria-label="Nível simulado do rio em Lajeado"></canvas>
+  <p class="note">Faixas: atenção 15 m, alerta 17 m, inundação 19 m. Barras azuis: chuva. Eixo: horas desde o início da chuva.</p>
+  <div class="row"><button class="btn primary" id="qs-city3d">Ver a água em Lajeado</button><button class="btn" id="qs-replay">Ver de novo</button></div>
+</section>
+
+<section id="p-busca" hidden>
+  <h2>Até onde a água chega?</h2>
+  <p>Busque uma rua, um bairro ou um lugar e veja se a água do Taquari chega lá agora, em 3 dias, em 6 dias ou num nível que você escolher.</p>
+  <div class="search">
+    <label for="q">Buscar rua, bairro ou lugar</label>
+    <input id="q" type="search" autocomplete="off" placeholder="Ex.: Rua Bento Rosa, Conservas, Univates" aria-controls="sug">
+    <div id="sug" role="listbox" hidden></div>
+  </div>
+  <h3>Nível do rio no mapa</h3>
+  <div class="seg" id="bview"><button data-v="0" aria-pressed="true">Agora</button><button data-v="3">Em 3 dias</button><button data-v="6">Em 6 dias</button><button data-v="man">Escolher nível</button></div>
+  <div class="row" id="blv-row" hidden><label for="blv">Nível na régua de Lajeado</label><output id="o-blv">22,0 m</output><input type="range" id="blv" min="12" max="36" step="0.1" value="22"></div>
+  <div class="card" id="pv-addr" hidden></div>
+  <p class="note">Ruas, bairros e lugares: OpenStreetMap. A busca não usa número de casa: mostra a rua inteira e o ponto mais baixo dela.</p>
+</section>
+
+<section id="p-lajeado" hidden>
+  <h2>A água entrando em Lajeado</h2>
+  <p>Relevo e imagem reais. A água marrom vem do Taquari e do Forqueta. A azulada é a chuva local que não consegue sair pelos arroios. Toque em qualquer ponto para ver com quantos metros na régua a água chega ali.</p>
+  <h3>Nível do rio</h3>
+  <div class="seg" id="lsrc"><button data-v="sim" aria-pressed="true">Seguir a simulação</button><button data-v="man">Escolher nível</button></div>
+  <div class="row"><label for="lv">Régua de Lajeado</label><output id="o-lv"></output><input type="range" id="lv" min="12" max="36" step="0.05" value="19"></div>
+  <div class="chips" id="lvq"><button data-v="19">Cota de inundação 19 m</button><button data-v="33.67">Mai/2024 · 33,67 m</button></div>
+  <div class="kv">
+    <div><small>Área alagada pelo rio</small><b id="k-area">—</b></div>
+    <div><small>Profundidade média na mancha</small><b id="k-urb">—</b></div>
+    <div><small>Remanso nos arroios</small><b id="k-bw">—</b></div>
+    <div><small>Lâmina nos pontos baixos</small><b id="k-int">—</b></div>
+  </div>
+  <h3>Chuva dentro da cidade</h3>
+  <div class="row"><label for="lr">Temporal local extra</label><output id="o-lr"></output><input type="range" id="lr" min="0" max="120" step="1" value="0"></div>
+  <div class="row"><label for="cap">Capacidade da drenagem urbana</label><output id="o-cap"></output><input type="range" id="cap" min="10" max="60" step="1" value="25"></div>
+  <p class="note">No simulador, com o Taquari acima de ~16 m, as saídas dos arroios ficam afogadas (remanso) e a drenagem perde força. A chuva local então se acumula nas partes baixas, mesmo longe do rio. Os valores de drenagem são estimativas para ilustrar o processo.</p>
+  <h3>Camadas</h3>
+  <div class="seg" id="layers"><button data-v="risk" aria-pressed="false">Mapa de risco por cota</button><button data-v="sat" aria-pressed="true">Imagem de satélite</button></div>
+  <p id="pt-info" class="note">Toque no mapa para consultar um ponto.</p>
+</section>
+
+<section id="p-porque" hidden>
+  <h2>Por que Lajeado enche</h2>
+  <p>Seis mecanismos, do topo da Serra até a rua. Cada um tem um botão que mostra o processo no mapa.</p>
+  <ol class="steps" id="why"></ol>
+</section>
+
+<section id="p-chuva" hidden>
+  <h2>Quanto precisa chover para Lajeado passar de 19 m</h2>
+  <p>Chuva acumulada necessária em cada região, se só ela receber chuva, calculada pelo modelo calibrado. A última linha é a chuva espalhada pela bacia inteira.</p>
+  <h3>Solo antes da chuva</h3>
+  <div class="seg" id="soil2"><button data-v="0.2">Seco</button><button data-v="0.5" aria-pressed="true">Normal</button><button data-v="0.9">Encharcado</button></div>
+  <h3>Meta na régua</h3>
+  <div class="seg" id="tgt"><button data-v="17">17 m alerta</button><button data-v="19" aria-pressed="true">19 m inundação</button><button data-v="25">25 m</button><button data-v="30">30 m</button></div>
+  <div class="scroll"><table id="thr-table"><thead><tr><th>Região e cidades</th><th>24 h</th><th>48 h</th><th>72 h</th><th>Chega em</th></tr></thead><tbody></tbody></table></div>
+  <p class="note">"Não alcança": nem 1.500 mm só nessa região levariam Lajeado à meta. "Chega em" é o tempo entre o meio da chuva e o pico em Lajeado. Erro típico do modelo: ±1,5 m na régua.</p>
+  <h3>Sua cidade</h3>
+  <select id="citysel" class="btn" aria-label="Escolha uma cidade" style="width:100%"></select>
+  <p id="cityinfo"></p>
+</section>
+
+<section id="p-metodo" hidden>
+  <h2>Como o simulador funciona</h2>
+  <h3>1. Relevo e rios</h3>
+  <p>Na bacia, elevação SRTM (~140 m). Em Lajeado, o ANADEM (IPH/UFRGS e ANA), um modelo de terreno de 30 m sem a altura das árvores, reamostrado para ~17 m. Depressões preenchidas, direção de escoamento D8 e área de drenagem calculadas pixel a pixel. As sub-bacias foram delimitadas a partir dos exutórios, e as áreas conferem com as do Serviço Geológico do Brasil (SGB):</p>
+  <div class="scroll"><table id="area-table"><thead><tr><th>Ponto</th><th>Calculado</th><th>SGB</th></tr></thead><tbody></tbody></table></div>
+  <h3>2. Modelo chuva-vazão</h3>
+  <p>Oito sub-bacias, passo de 1 hora. Em cada uma, um reservatório de solo decide quanto da chuva escorre na hora (mais quando está úmido). O escoamento rápido passa por três reservatórios em cascata, e o lento por um reservatório subterrâneo. Depois a água viaja pelo rio até Lajeado a ~2,4 m/s, com amortecimento. A vazão vira nível pela curva-chave do posto de Lajeado (SGB): Q = 93,9·(h − 7,057)^1,629.</p>
+  <h3>3. Calibração</h3>
+  <div class="scroll"><table><thead><tr><th>Cheia</th><th>Real</th><th>Modelo</th></tr></thead><tbody id="cal-table"></tbody></table></div>
+  <p class="note">A chuva de cada evento por sub-bacia é uma reconstrução aproximada, feita a partir de totais publicados por INMET, Cemaden e Defesa Civil. No modelo, a onda leva ~3 h de Encantado a Lajeado e ~6 h de Muçum a Lajeado; o SGB adota 6 h de Encantado a Lajeado. Por isso os horários de pico podem vir algumas horas adiantados.</p>
+  <h3>4. Mancha de inundação</h3>
+  <p>Canal do Taquari e do Forqueta traçado na imagem de satélite. A linha d'água sobe 0,34 m/km rio acima (declividade medida pelo SGB entre Encantado e Estrela). Um ponto alaga quando existe caminho do rio até ele com todo o terreno abaixo da linha d'água. O ANADEM tira a vegetação, mas não os prédios, então aplicamos −1,5 m nas áreas urbanas detectadas e −1 m para passar da altitude ao zero da régua (o rio aparece a 14 m no ANADEM quando a régua marca ~13 m). Conferência: com esse relevo, os primeiros prédios são atingidos a partir de ~19 m, e cerca de 850 até 23 m, o que é coerente com a cota de inundação de 19 m e com a faixa de 19 a 24 m que a prefeitura está desocupando. Os prédios em 3D usam os contornos da Microsoft (Global ML Building Footprints); as alturas são estimadas pelo tamanho e pela distância ao Centro.</p>
+  <h3>5. Limites</h3>
+  <p>Ferramenta de demonstração e estudo. Não substitui os boletins do SGB (SACE Taquari), da Defesa Civil ou mapas oficiais de inundação. Para uso operacional seria preciso: chuva horária observada e prevista (estações ANA/INMET/Cemaden, radar, MERGE/GPM), relevo de alta resolução (aerofotogrametria de Lajeado), cadastro da drenagem urbana e calibração com séries longas.</p>
+  <h3>Fontes</h3>
+  <p class="note">SGB: Sistema de Alerta Taquari (2014), áreas, curva-chave e tempos de viagem; Tempo de deslocamento de ondas nos rios Taquari e Caí; Revisão da série histórica de Lajeado (UFRGS/Univates/SGB); boletins SACE. Cotas 13/15/17/19 m e picos (29,53 m em 2023; 33,67 m em 2024; 24,76 m em 2026): SGB, Defesa Civil e imprensa. Chuvas: INMET, Cemaden, MetSul, Defesa Civil RS.</p>
+</section>
+</aside>
+</main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="config.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+<script src="mapa.js"></script>
+</body>
+</html>
