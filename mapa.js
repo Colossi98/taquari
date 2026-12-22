@@ -46,6 +46,7 @@ const css = `
 .fl{border-radius:10px;padding:10px 12px;margin:6px 0 4px;font-size:15px;line-height:1.35}
 .fl b{font-family:"Barlow Condensed",sans-serif;font-size:19px}
 .fl.ok{background:#e6f4ea;color:#14532d}.fl.at{background:#fef7e0;color:#7a4b00}.fl.bad{background:#fce8e6;color:#8c1d18}
+.prec{font-size:13px;line-height:1.35;color:#3c4043;background:#f1f3f4;border-radius:8px;padding:7px 10px;margin:6px 0}.prec b{font-family:inherit;font-size:13px}.prec.warn{background:#fef7e0;color:#7a4b00}
 .fdays{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0}
 .fdays div{border-radius:8px;padding:6px 8px;font-size:13px;background:#f1f3f4;text-align:center}
 .fdays div b{display:block;font:700 16px "Barlow Condensed",sans-serif}
@@ -187,7 +188,7 @@ const html = `
 `;
 
 let built = false, active = false;
-let R, scene, cam, META, DEM, GA, GB, Gthr, Grel, SEARCH = null, ROADS = null, LIVE = null;
+let R, scene, cam, META, DEM, GA, GB, Gthr, Grel, SEARCH = null, ROADS = null, LIVE = null, HTHR = null, HM = null, LJ = null;
 const tiles = new Map(), blocks = new Map();
 let farTex = null, level = 13, levelMode = '0', waterOn = true;
 const texLoader = new THREE.TextureLoader();
@@ -228,8 +229,16 @@ function sampleGrid(A, x, z) {
   return (A[k] * (1 - fu) + A[k + 1] * fu) * (1 - fv) + (A[k + G.W] * (1 - fu) + A[k + G.W + 1] * fu) * fv;
 }
 const hAt = (x, z) => sampleGrid(DEM, x, z);
-function thrAt(x, z) { let [u, v] = gij(x, z); const k = cl(Math.round(v), 0, G.H - 1) * G.W + cl(Math.round(u), 0, G.W - 1); return Gthr[k]; }
-function relAt(x, z) { let [u, v] = gij(x, z); const k = cl(Math.round(v), 0, G.H - 1) * G.W + cl(Math.round(u), 0, G.W - 1); return Grel[k]; }
+// Cota de inundação no ponto: grade de 4 m dos mapas oficiais (IPH/UFRGS) em Lajeado; fora dela, grade de 16,6 m
+function thrAt(x, z) {
+  const ue = (x - G.x0) / G.px, ve = (z - G.z0) / G.px;
+  if (HTHR) { const u = ue * HM.s - .5 - HM.c0, v = ve * HM.s - .5 - HM.r0;
+    if (u >= 0 && v >= 0 && u < HM.W - 1 && v < HM.H - 1) { const a = u | 0, b = v | 0, k = b * HM.W + a, q00 = HTHR[k], q10 = HTHR[k + 1], q01 = HTHR[k + HM.W], q11 = HTHR[k + HM.W + 1];
+      if (q00 > 0 && q10 > 0 && q01 > 0 && q11 > 0) { const fu = u - a, fv = v - b; return (q00 * (1 - fu) + q10 * fu) * (1 - fv) + (q01 * (1 - fu) + q11 * fu) * fv; } } }
+  const k = cl(Math.floor(ve), 0, G.H - 1) * G.W + cl(Math.floor(ue), 0, G.W - 1); return Gthr[k];
+}
+function inLajeado(x, z) { if (!LJ) return false; let c = false; for (let i = 0, j = LJ.length - 1; i < LJ.length; j = i++) { const [xi, zi] = LJ[i], [xj, zj] = LJ[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; }
+function relAt(x, z) { const k = cl(Math.floor((z - G.z0) / G.px), 0, G.H - 1) * G.W + cl(Math.floor((x - G.x0) / G.px), 0, G.W - 1); return Grel[k]; }
 function inDomain(x, z) { return x > G.x0 + 40 && z > G.z0 + 40 && x < G.x0 + G.W * G.px - 40 && z < G.z0 + G.H * G.px - 40; }
 const ll2m = (lon, lat) => { const N = 2 ** 18 * 256, X = (lon + 180) / 360 * N, Y = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * N; return [(X - X0m) * META.mpp, (Y - Y0m) * META.mpp]; };
 let X0m = 0, Y0m = 0;
@@ -300,6 +309,8 @@ async function init() {
   const n = G.W * G.H, d = px(imD), a = px(imA), b = px(imB);
   DEM = new Float32Array(n); Gthr = new Float32Array(n); Grel = new Float32Array(n);
   for (let i = 0; i < n; i++) { const j = i * 4; DEM[i] = (d[j] * 256 + d[j + 1]) / 50 - 20; const CE = (a[j] * 256 + a[j + 1]) / 50 - 20; Gthr[i] = (b[j] * 256 + b[j + 1]) / 50; Grel[i] = CE - (b[j + 2] - 128) / 20; }
+  LJ = meta.lj || null;
+  if (meta.hi) { try { const ih = await loadImg('thr_hi.webp'), h = px(ih); HM = meta.hi; const m = HM.W * HM.H, A = new Float32Array(m); for (let i = 0; i < m; i++) A[i] = (h[i * 4] * 256 + h[i * 4 + 1]) / 50; HTHR = A; } catch (e) { HTHR = null; } }
   // renderizador
   const canvas = $('mgl');
   R = new THREE.WebGLRenderer({ canvas, antialias: !LOW, alpha: true, powerPreference: 'high-performance' });
@@ -766,7 +777,9 @@ function floodBlock(x, z) {
     h += `<div class="fl ${cls}"><b>${level >= reach ? 'Com água neste nível' : 'Seco neste nível'}</b><br>A água do Taquari chega aqui quando o rio passa de <b>${nf(reach, 1)} m</b>${level >= reach ? ` · profundidade estimada ${nf(Math.max(.1, level - relAt(x, z)), 1)} m` : ` · faltam ${nf(reach - level, 1)} m`}.</div>`; }
   if (P && reach != null) { const cells = [['Agora', P.st.last], ['Em 3 dias', P.days[3].p50], ['Em 6 dias', P.days[6].p50]];
     h += `<div class="fdays">${cells.map(([n, v]) => `<div class="${v >= reach ? 'wet' : 'dry'}">${n}<b>${v >= reach ? 'com água' : 'seco'}</b>rio ${nf(v, 1)} m</div>`).join('')}</div>`; }
-  h += `<div class="row"><span>Altitude</span><span>${nf(el, 0)} m acima do mar</span></div>`;
+  const bai = (nearestBairro(x, z) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), hiU = /planalto|campestre|igrejinha|imigrante|conventos/.test(bai);
+  h += inLajeado(x, z) && HTHR ? `<div class="prec${hiU ? ' warn' : ''}"><b>Fonte: mapa oficial de alerta de Lajeado</b> (IPH/UFRGS e Univates, 2025, modelo HEC-RAS sobre aerofotogrametria). O app reproduz esse mapa com diferença típica de 0,1 a 0,3 m.${hiU ? ' <b>Neste bairro o próprio mapa oficial avisa que a incerteza é maior.</b>' : ''}</div>`
+    : `<div class="prec warn"><b>Estimativa aproximada: erro típico de ±2,5 m</b> · Fora de Lajeado não há mapa oficial; a cota vem do relevo de satélite (ANADEM) corrigido. Confira com a Defesa Civil do município.</div>`;
   return h;
 }
 function card(html) { const c = $('mcard'); c.innerHTML = `<button class="x" aria-label="Fechar">✕</button>` + html; c.hidden = false; $('mroute').hidden = true; c.querySelector('.x').onclick = closeCard; c.scrollTop = 0; }
@@ -1114,6 +1127,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, get level() { return level; } });
+window.__MAPA_DBG = () => ({ V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
