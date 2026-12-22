@@ -140,8 +140,12 @@ const html = `
   <button id="mcomp" aria-label="Apontar para o norte" title="Norte"><i><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2 L15 11 L7 11 Z" fill="#ea4335"/><path d="M11 20 L15 11 L7 11 Z" fill="#9aa0a6"/></svg></i></button>
   <button id="mtilt" aria-label="Alternar vista 2D e 3D" title="2D / 3D" style="font-size:14px;font-weight:700">2D</button>
   <button id="mhome" aria-label="Voltar ao centro de Lajeado" title="Centro">⌂</button>
+  <button id="mbase" aria-label="Trocar entre satélite e mapa" title="Satélite / Mapa" style="font-size:12px;font-weight:700;line-height:1.1">Mapa</button>
 </div>
 <div class="mbox" id="mlayers" hidden>
+  <h4>Fundo</h4>
+  <label><input type="radio" name="lyb" id="ly-sat" checked> Satélite (foto aérea)</label>
+  <label><input type="radio" name="lyb" id="ly-map"> Mapa desenhado</label>
   <h4>Mostrar no mapa</h4>
   <label><input type="checkbox" id="ly-b" checked> Prédios 3D</label>
   <label><input type="checkbox" id="ly-t" checked> Árvores</label>
@@ -179,7 +183,7 @@ const html = `
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
-<div id="mattr">Imagem: Esri, Vantor (set/2025) · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+<div id="mattr">Imagem: Esri, Vantor (set/2025) · Mapa desenhado: © colaboradores do OpenStreetMap, Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
 `;
 
 let built = false, active = false;
@@ -247,7 +251,7 @@ void main(){ vec3 c=texture2D(tex,clamp(vUv,0.001,.999)).rgb; c=pow(c,vec3(.95))
  gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
 const wallVS = `attribute vec4 aW; attribute vec2 aB; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp;
 void main(){ vW4=aW; vB=aB; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vWp=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const wallFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF}
+const wallFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform float plain; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF}
 vec3 pal(float i){ if(i<.5)return vec3(.93,.91,.87); if(i<1.5)return vec3(.91,.86,.75); if(i<2.5)return vec3(.80,.80,.78); if(i<3.5)return vec3(.85,.78,.64);
  if(i<4.5)return vec3(.92,.85,.58); if(i<5.5)return vec3(.80,.53,.38); if(i<6.5)return vec3(.88,.66,.55); if(i<7.5)return vec3(.67,.77,.83);
  if(i<8.5)return vec3(.63,.65,.66); if(i<9.5)return vec3(.73,.71,.67); if(i<10.5)return vec3(.73,.82,.71); return vec3(.65,.38,.29); }
@@ -268,6 +272,7 @@ void main(){ float u=vW4.x, v=vW4.y, ci=floor(vW4.z+.5), fl=max(floor(vW4.w+.5),
   else { glass=1.; gl=mix(vec3(.22,.33,.36),sky,.25+.6*fr); if(vD<220.&&(fract(u/1.6)<.05||fv<.05)) { glass=0.; c=vec3(.55,.57,.6); } }
  }
  if(roofband) c=base*1.05;
+ if(plain>.5){ c=vec3(.89,.875,.85)*(.97+.05*h(vec2(ci,fl))); glass=0.; }
  if(glass>.5){ if(rnd>.94) gl=vec3(.6,.56,.48); c=mix(gl,base*.82,far_); }
  float d=max(dot(nn,sun),0.); float sh=.6+.48*d; float ao=mix(.6,1.,smoothstep(0.,2.8,v));
  c*=(glass>.5? mix(.88+.18*d,sh,far_) : sh)*ao; c*=1.-.2*wet;
@@ -304,7 +309,7 @@ async function init() {
   setupNav(canvas); applyView();
   scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x5a5040, .78)); const dl = new THREE.DirectionalLight(0xffffff, .75); dl.position.copy(SUN).multiplyScalar(1000); scene.add(dl);
   farTex = mkTex(far);
-  wallMat = new THREE.ShaderMaterial({ vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), cam: { value: new THREE.Vector3() } } });
+  wallMat = new THREE.ShaderMaterial({ vertexShader: wallVS, fragmentShader: wallFS, uniforms: { ...common(), cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
   waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
   treeMatC = new THREE.MeshLambertMaterial({ color: 0xffffff }); treeMatT = new THREE.MeshLambertMaterial({ color: 0x6b5440 }); CROWN = new THREE.IcosahedronGeometry(1, 0); TRUNK = new THREE.CylinderGeometry(.13, .2, 1, 5);
   buildTiles();
@@ -448,9 +453,18 @@ function tex16(bi, bj) {
   if (e) e.used = performance.now(); if (!e) { e = { tex: null, loading: true, used: performance.now() }; cache16.set(k, e); loadImg(`mt16_${bi}_${bj}.webp`).then(im => { e.tex = mkTex(im); e.loading = false; refreshTiles(); }).catch(() => { e.loading = false; }); }
   return e.tex;
 }
+let BASE = 'sat', farMapTex = null; const cacheM = new Map(), MAXM = LOW ? 10 : 28;
+function texMap(i, j) { const k = i + ',' + j; let e = cacheM.get(k); if (e) e.used = performance.now(); else { e = { tex: null, used: performance.now() }; cacheM.set(k, e); loadImg(`mm_${i}_${j}.webp`).then(im => { e.tex = mkTex(im); refreshTiles(); }).catch(() => { }); } return e.tex; }
+function setBase(b) { BASE = b; $('mbase').textContent = b === 'sat' ? 'Mapa' : 'Satélite'; $('ly-sat').checked = b === 'sat'; $('ly-map').checked = b === 'map'; wallMat.uniforms.plain.value = b === 'map' ? 1 : 0;
+  if (b === 'map' && !farMapTex) loadImg('mm_far.webp').then(im => { farMapTex = mkTex(im); refreshTiles(); }).catch(() => { });
+  for (const r of roadTiles.values()) if (r.mesh) r.mesh.visible = false; updateLOD(); dirty = true; }
 let pendingRefresh = false; function refreshTiles() { pendingRefresh = true; dirty = true; }
 function applyTile(t) {
   const bi = Math.floor(t.i / 4), bj = Math.floor(t.j / 4);
+  if (BASE === 'map') {
+    if (t.want >= 1) { const tx = texMap(t.i, t.j); if (tx) { if (t.u.tex.value !== tx) { t.u.tex.value = tx; t.u.rect.value.set(0, 0, 1, 1); } t.lvl = 3; return; } }
+    if (farMapTex) { if (t.u.tex.value !== farMapTex) { t.u.tex.value = farMapTex; t.u.rect.value.copy(farRect(t.tx, t.tz)); } t.lvl = 4; return; }
+  }
   if (t.want >= 2 && t.in18) { const tx = tex18(t.i, t.j); if (tx) { if (t.u.tex.value !== tx) { t.u.tex.value = tx; t.u.rect.value.set(0, 0, 1, 1); } t.lvl = 2; return; } }
   if (t.want >= 1) { const tx = tex16(bi, bj); if (tx) { if (t.u.tex.value !== tx) { t.u.tex.value = tx; t.u.rect.value.set((t.i - bi * 4) / 4, (t.j - bj * 4) / 4, .25, .25); } t.lvl = 1; return; } }
   if (t.u.tex.value !== farTex) { t.u.tex.value = farTex; t.u.rect.value.copy(farRect(t.tx, t.tz)); } t.lvl = 0;
@@ -464,13 +478,14 @@ function updateLOD(force) {
   for (const t of tiles.values()) {
     const d = tileDist(t), bs = t.mesh.geometry.boundingSphere; tmpS.copy(bs); tmpS.radius += 120; const vis = frustum.intersectsSphere(tmpS); t.d = d; t.vis = vis;
     if (t.water) t.water.visible = waterOn && vis && level >= t.minThr - .05;
-    let w = d < D16 ? 1 : 0; if (t.in18 && d < (LOW ? 1100 : 1700) && vis) { w = 2; want18.push([d, t]); }
+    let w = d < D16 ? 1 : 0; if (BASE === 'sat' && t.in18 && d < (LOW ? 1100 : 1700) && vis) { w = 2; want18.push([d, t]); }
     t.want = w;
   }
   want18.sort((a, b) => a[0] - b[0]); for (let k = MAX18; k < want18.length; k++) want18[k][1].want = 1;
   for (const t of tiles.values()) applyTile(t);
   applyLayerVis(); if (META && tiles.size) roadsNear();
   // libera texturas antigas
+  if (cacheM.size > MAXM) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 3).map(t => t.u.tex.value)); const old = [...cacheM.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cacheM.size > MAXM && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cacheM.delete(k); } }
   if (cache16.size > MAX16) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 1).map(t => t.u.tex.value)); const old = [...cache16.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cache16.size > MAX16 && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cache16.delete(k); } }
   if (cache18.size > MAX18 + 2) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 2).map(t => t.u.tex.value)); const old = [...cache18.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cache18.size > MAX18 + 2 && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cache18.delete(k); } }
 }
@@ -506,8 +521,8 @@ let roadQueue = [], roadBusy = false;
 function roadsNear() {
   if (!ROADS) { if (!roadsReq) { roadsReq = true; loadRoads().then(() => { dirty = true; }).catch(() => { }); } return; }
   if (!ROADS._byTile) { const m = new Map(), T = META.tile; ROADS.edges.forEach((e, ei) => { if (RW(e[3]) <= 0) return; const g = e[6], k = Math.floor((g[0] - META.mx) / T) + ',' + Math.floor((g[1] - META.mz) / T); let a = m.get(k); if (!a) { a = []; m.set(k, a); } a.push(ei); }); ROADS._byTile = m; }
-  for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = t.vis && t.d < (LOW ? 700 : 1300) && V.dist < 1800; const r = roadTiles.get(k);
-    if (want && !r) { roadTiles.set(k, { mesh: null }); roadQueue.push(t); } else if (r && r.mesh) r.mesh.visible = want || (t.d < 1600 && t.vis); }
+  for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = BASE === 'sat' && t.vis && t.d < (LOW ? 700 : 1300) && V.dist < 1800; const r = roadTiles.get(k);
+    if (want && !r) { roadTiles.set(k, { mesh: null }); roadQueue.push(t); } else if (r && r.mesh) r.mesh.visible = BASE === 'sat' && (want || (t.d < 1600 && t.vis)); }
   if (!roadBusy && roadQueue.length) buildRoadTile(roadQueue.shift());
 }
 async function buildRoadTile(t) {
@@ -1055,6 +1070,7 @@ function wire() {
   $('mtilt').onclick = () => { const top = V.tilt < .1; animTo({ tilt: top ? .8 : 0 }, .7); $('mtilt').textContent = top ? '2D' : '3D'; };
   $('mhome').onclick = () => flyTo(-200, 150, 1700, .85);
   $('mlay').onclick = () => $('mlayers').hidden = !$('mlayers').hidden;
+  $('mbase').onclick = () => setBase(BASE === 'sat' ? 'map' : 'sat'); $('ly-sat').onchange = () => setBase('sat'); $('ly-map').onchange = () => setBase('map');
   $('ly-b').onchange = e => { bOn = e.target.checked; applyLayerVis(); dirty = true; }; $('ly-t').onchange = e => { tOn = e.target.checked; applyLayerVis(); dirty = true; };
   $('ly-w').onchange = e => { waterOn = e.target.checked; updateLOD(); dirty = true; };
   $('ly-n').onchange = e => { nOn = e.target.checked; dirty = true; }; $('ly-p').onchange = e => { pOn = e.target.checked; dirty = true; };
