@@ -189,7 +189,7 @@ const html = `
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
-<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Texturas (asfalto, calçada, grama, terra, telhas, reboco): Poly Haven e ambientCG (CC0) · Veículos 3D: Quaternius e Rgsdev (CC0) · Postes, luzes, placas, semáforos, lixeiras, cor das fachadas e alturas corrigidas no Centro e na Montanha: Mapillary (dados ODbL; fotos CC BY-SA) · Mapa desenhado e detalhes das ruas (mão única, faixas, calçamento, faixas de pedestre, semáforos, paradas): © colaboradores do OpenStreetMap (ODbL), Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Texturas (asfalto, calçada, grama, terra, telhas, reboco, folhas e casca das árvores): Poly Haven e ambientCG (CC0) · Veículos 3D: Quaternius e Rgsdev (CC0) · Postes, luzes, placas, semáforos, lixeiras, cor das fachadas e alturas corrigidas no Centro e na Montanha: Mapillary (dados ODbL; fotos CC BY-SA) · Mapa desenhado e detalhes das ruas (mão única, faixas, calçamento, faixas de pedestre, semáforos, paradas): © colaboradores do OpenStreetMap (ODbL), Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
 `;
 
 let built = false, active = false;
@@ -322,12 +322,13 @@ const SU = { sMap: { value: null }, sM: { value: new THREE.Matrix4() }, sOn: { v
 /* texturas fotográficas de uso livre (CC0, Poly Haven e ambientCG): asfalto, calçadas, grama, terra, concreto, telha, fibrocimento, zinco e reboco.
    Enquanto o arquivo não chega, cada uma vale a sua cor média (1 pixel). */
 const TXDEF = { asph: ['tx_asphalt', [69, 70, 70]], macro: ['tx_macro', [127, 127, 127]], walk: ['tx_walk', [134, 123, 111]], walk2: ['tx_walk2', [121, 120, 121]], grass: ['tx_grass', [96, 109, 48]], soil: ['tx_soil', [115, 91, 62]],
-  conc: ['tx_concrete', [106, 99, 88]], tile: ['tx_rooftile', [145, 80, 43]], fibro: ['tx_fibro', [116, 107, 100]], metal: ['tx_metal', [170, 179, 174]], plast: ['tx_plaster', [171, 163, 160]] };
+  conc: ['tx_concrete', [106, 99, 88]], tile: ['tx_rooftile', [145, 80, 43]], fibro: ['tx_fibro', [116, 107, 100]], metal: ['tx_metal', [170, 179, 174]], plast: ['tx_plaster', [171, 163, 160]],
+  leaf: ['tx_leaf', [0, 0, 0], 0, 1], canopy: ['tx_canopy', [59, 75, 34]], bark: ['tx_bark', [111, 102, 91]] }; // leaf: ramos de folhas com transparência (RGB já multiplicado pelo alfa; não reduzir no navegador)
 const MATON = { value: 1 }; // 1 = imagem de satélite (materiais valem); 0 = mapa desenhado
-const TX = {}; for (const k in TXDEF) { const c = TXDEF[k][1], t = new THREE.DataTexture(new Uint8Array([c[0], c[1], c[2], 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; TX[k] = { value: t }; }
+const TX = {}; for (const k in TXDEF) { const c = TXDEF[k][1], t = new THREE.DataTexture(new Uint8Array([c[0], c[1], c[2], TXDEF[k][2] === 0 ? 0 : 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; TX[k] = { value: t }; }
 const MATC = `const vec3 M_ASPH=vec3(.269,.275,.275), M_WALK=vec3(.526,.482,.434), M_WALK2=vec3(.473,.469,.474), M_GRASS=vec3(.378,.426,.19), M_SOIL=vec3(.452,.355,.242), M_CONC=vec3(.417,.388,.345), M_TILE=vec3(.57,.313,.168), M_FIBRO=vec3(.454,.42,.391), M_METAL=vec3(.666,.701,.684), M_PLAST=vec3(.67,.638,.626);`;
 function loadTX() { const an = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy());
-  for (const k in TXDEF) loadImg(TXDEF[k][0] + '.webp').then(im => { let src = im; if (LOW && im.width > 512) { const c = document.createElement('canvas'); c.width = c.height = 512; c.getContext('2d').drawImage(im, 0, 0, 512, 512); src = c; }
+  for (const k in TXDEF) loadImg(TXDEF[k][0] + '.webp').then(im => { let src = im; if (LOW && im.width > 512 && !TXDEF[k][3]) { const c = document.createElement('canvas'); c.width = c.height = 512; c.getContext('2d').drawImage(im, 0, 0, 512, 512); src = c; }
     const t = new THREE.Texture(src); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipMapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = an; t.needsUpdate = true; const old = TX[k].value; TX[k].value = t; old.dispose(); dirty = true; }).catch(() => { }); }
 
 const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW;
@@ -509,7 +510,7 @@ void main(){ if(vK<.5) discard; vec2 q=vW.xz*.08; float t=time; float n1=no(q+ve
  gl_FragColor=vec4(mix(c,fogC,fogF(vD)),clamp(.55+vDep*.3,0.,.93)); }`;
 
 const common = () => ({ sun: { value: SUN }, fogC: { value: FOGC }, fogD: { value: FOGD }, wet: { value: 0 } });
-let wallMat, waterMat, treeMatC, treeMatT, CROWN, CROWN0, TRUNK;
+let wallMat, waterMat;
 
 /* ---------- inicialização ---------- */
 async function init() {
@@ -533,7 +534,7 @@ async function init() {
   if (LIVE_IMG) { farTex = far.tex; farTex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); if (far.bad > far.n / 2) setTimeout(() => { setBase('map'); msg('A imagem de satélite não respondeu (chave da Esri inválida ou limite do mês). Mostrando o mapa desenhado.'); }, 500); } else farTex = mkTex(far);
   wallMat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: wallVS, fragmentShader: wallFS, uniforms: { dtex: DTEX, tPlast: TX.plast, ...common(), ...SU, cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
   waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
-  treeMatC = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 0 } } }); treeMatT = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 1 } } }); CROWN = crownGeo(); CROWN0 = LOW ? CROWN : crownGeo(0); TRUNK = new THREE.CylinderGeometry(.11, .2, 1, LOW ? 4 : 5, 1, true);
+  treesInit();
   buildTiles();
   prog(.55, 'Prédios e árvores do centro…');
   window.addEventListener('resize', () => { if (active) { setHH(); resize(); } });
@@ -709,7 +710,7 @@ function updateLOD(force) {
   }
   want18.sort((a, b) => a[0] - b[0]); for (let k = MAX18; k < want18.length; k++) want18[k][1].want = 1;
   for (const t of tiles.values()) applyTile(t);
-  applyLayerVis(); if (META && tiles.size) roadsNear();
+  applyLayerVis(); if (META && tiles.size) roadsNear(); treesDyn();
   // libera texturas antigas
   if (cacheM.size > MAXM) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 3).map(t => t.u.tex.value)); const old = [...cacheM.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cacheM.size > MAXM && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cacheM.delete(k); } }
   if (cache16.size > MAX16) { const inUse = new Set([...tiles.values()].filter(t => t.lvl === 1).map(t => t.u.tex.value)); const old = [...cache16.entries()].filter(([k, e]) => e.tex && !inUse.has(e.tex)).sort((a, b) => a[1].used - b[1].used); while (cache16.size > MAX16 && old.length) { const [k, e] = old.shift(); e.tex.dispose(); cache16.delete(k); } }
@@ -827,27 +828,180 @@ async function buildRoadTile(t) {
 
 
 
-const treeVS = `attribute vec3 color; uniform float trunk; varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vL;
-void main(){ vL=position; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
+/* ---------- árvores ----------
+   Longe (por ladrilho, fixo): copa simples de 20 triângulos. Perto da câmera (conjunto dinâmico, refeito quando a câmera anda):
+   até TREES.RM metros a copa tem gomos e folhagem; até TREES.RN metros a árvore é completa: tronco com casca, galhos e ramos de folhas
+   (cartões com foto de folhas, recortados) em volta de um miolo mais escuro. Folhas e casca: fotos de uso livre (Poly Haven, CC0).
+   A cor de cada árvore vem da foto de satélite. Há 2 formas-base; cada árvore ganha tamanho, giro, achatamento, tipo de folha e
+   3 deformações misturadas por um número tirado da posição, então nenhuma fica igual à vizinha. */
+const TLOB = [[[0, .12, 0, .80], [.50, -.02, .16, .50], [-.26, -.04, .50, .50], [-.48, .02, -.30, .52], [.20, -.05, -.52, .48], [.06, .44, -.04, .52]],
+  [[0, .10, 0, .74], [.56, -.04, .10, .44], [.22, -.02, .56, .42], [-.36, -.04, .46, .44], [-.58, 0, -.08, .42], [-.24, -.03, -.54, .42], [.34, -.04, -.48, .44], [.22, .40, .10, .42], [-.20, .38, -.14, .44]]];
+const v3x = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], v3n = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function crownFn(L) { // superfície da copa = união suave de esferas (gomos), vista do centro; devolve ponto e normal para uma direção
+  const O = [0, .05, 0], K = 12;
+  const P = (dx, dy, dz) => { const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; let s = 0, best = 0, bi = 0;
+    for (let i = 0; i < L.length; i++) { const c = L[i], ox = O[0] - c[0], oy = O[1] - c[1], oz = O[2] - c[2], b = dx * ox + dy * oy + dz * oz, disc = b * b - (ox * ox + oy * oy + oz * oz - c[3] * c[3]); if (disc <= 0) continue; const t = -b + Math.sqrt(disc); if (t <= 0) continue; s += Math.exp(K * t); if (t > best) { best = t; bi = i; } }
+    const t = Math.log(s) / K; let x = O[0] + dx * t, y = O[1] + dy * t, z = O[2] + dz * t; if (y < -.56) { const k = -.56 - y; y = -.56 - k * .4; x *= 1 - k * .4; z *= 1 - k * .4; } return [x, y, z, t, bi]; };
+  const Nf = (dx, dy, dz) => { const d = v3n([dx, dy, dz]), p = P(d[0], d[1], d[2]), e1 = v3n(v3x(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), e2 = v3x(d, e1), h = .07;
+    const p1 = P(d[0] + h * e1[0], d[1] + h * e1[1], d[2] + h * e1[2]), p2 = P(d[0] + h * e2[0], d[1] + h * e2[1], d[2] + h * e2[2]);
+    let n = v3n(v3x([p1[0] - p[0], p1[1] - p[1], p1[2] - p[2]], [p2[0] - p[0], p2[1] - p[1], p2[2] - p[2]])); if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0) n = [-n[0], -n[1], -n[2]];
+    const c = L[p[4]], cn = v3n([p[0] - c[0], p[1] - c[1], p[2] - c[2]]); return [p, v3n([n[0] * .55 + cn[0] * .45, n[1] * .55 + cn[1] * .45, n[2] * .55 + cn[2] * .45])]; };
+  return { P, Nf, L };
+}
+const trnd = s => { let a = s >>> 0; return () => ((a = (a * 1103515245 + 12345) >>> 0) / 4294967296); };
+const TFLD = (() => { const r = trnd(4242), F = []; for (let j = 0; j < 3; j++) { const T = []; for (let m = 0; m < 3; m++) { const th = r() * 6.283, y = r() * 2 - 1, q = Math.sqrt(1 - y * y); T.push([q * Math.cos(th), y, q * Math.sin(th), 2.2 + r() * 2.2, r() * 6.283]); } F.push(T); }
+  return (dx, dy, dz) => F.map(T => { let s = 0; for (const t of T) s += Math.sin((dx * t[0] + dy * t[1] + dz * t[2]) * t[3] + t[4]); return s * .04; }); })();
+function icoIdx(det) { const g = new THREE.IcosahedronGeometry(1, det), p = g.attributes.position, map = new Map(), dirs = [], idx = [];
+  for (let i = 0; i < p.count; i++) { const k = Math.round(p.getX(i) * 1e4) + ',' + Math.round(p.getY(i) * 1e4) + ',' + Math.round(p.getZ(i) * 1e4); let j = map.get(k); if (j === undefined) { j = dirs.length; map.set(k, j); dirs.push([p.getX(i), p.getY(i), p.getZ(i)]); } idx.push(j); }
+  g.dispose(); return { dirs, idx }; }
+const tgNew = () => ({ p: [], n: [], d: [], o: [], u: [], k: [], i: [] });
+function tgBlob(G, C, det, sc, kind, aoMul) { const { dirs, idx } = icoIdx(det), b = G.p.length / 3;
+  for (const d of dirs) { const [p, n] = C.Nf(d[0], d[1], d[2]), f = TFLD(d[0], d[1], d[2]); G.p.push(p[0] * sc, p[1] * sc, p[2] * sc); G.n.push(n[0], n[1], n[2]); G.d.push(f[0] * sc, f[1] * sc, f[2] * sc);
+    G.o.push((.58 + .42 * cl((p[3] - .66) / .32)) * (.68 + .32 * cl((p[1] + .55) / .55)) * aoMul); G.u.push(0, 0); G.k.push(kind); }
+  for (const j of idx) G.i.push(b + j); }
+function tgTube(G, cen, rad, ns, kind, uRep, vRep) { // tubo ao longo dos centros "cen" com raios "rad"
+  const b = G.p.length / 3, m = cen.length, ov = [cen[m - 1][0] - cen[0][0], 0, cen[m - 1][2] - cen[0][2]], ax = Math.hypot(ov[0], ov[2]) < 1e-3 ? [1, 0, 0] : v3n([-ov[2], 0, ov[0]]);
+  for (let j = 0; j < m; j++) { const a = cen[Math.max(0, j - 1)], c = cen[Math.min(m - 1, j + 1)], t = v3n([c[0] - a[0], c[1] - a[1], c[2] - a[2]]), k = ax[0] * t[0] + ax[1] * t[1] + ax[2] * t[2], e1 = v3n([ax[0] - t[0] * k, ax[1] - t[1] * k, ax[2] - t[2] * k]), e2 = v3x(t, e1);
+    for (let s = 0; s <= ns; s++) { const an = s / ns * 6.2832, cs = Math.cos(an), sn = Math.sin(an), nx = e1[0] * cs + e2[0] * sn, ny = e1[1] * cs + e2[1] * sn, nz = e1[2] * cs + e2[2] * sn;
+      G.p.push(cen[j][0] + nx * rad[j], cen[j][1] + ny * rad[j], cen[j][2] + nz * rad[j]); G.n.push(nx, ny, nz); G.d.push(0, 0, 0); G.o.push(1); G.u.push(s / ns * uRep, j / (m - 1) * vRep); G.k.push(kind); } }
+  for (let j = 0; j < m - 1; j++) for (let s = 0; s < ns; s++) { const a = b + j * (ns + 1) + s, c = a + ns + 1; G.i.push(a, a + 1, c, a + 1, c + 1, c); } }
+function tgCards(G, C, n, s0, s1, seed) { const r = trnd(seed), O = [0, .05, 0];
+  for (const [part, f0, f1, szm, aom, tilt] of [[.62, .86, 1.04, 1.05, 1, .34], [.38, .56, .76, 1.12, .7, .55]]) { const m = Math.round(n * part); // camada de fora (a que se vê) e camada de dentro (dá profundidade e fecha os vãos)
+    for (let k = 0; k < m; k++) { const y = 1 - (k + .5) / m * 1.56, q = Math.sqrt(Math.max(0, 1 - y * y)), th = k * 2.39996 + r() * .5 + part * 9, d = [q * Math.cos(th), y, q * Math.sin(th)];
+      const [p, nl] = C.Nf(d[0], d[1], d[2]), f = f0 + r() * (f1 - f0), c = [O[0] + (p[0] - O[0]) * f, O[1] + (p[1] - O[1]) * f, O[2] + (p[2] - O[2]) * f];
+      const nn = v3n([nl[0] * .7 + (r() * 2 - 1) * tilt, nl[1] * .7 + (r() * 2 - 1) * tilt, nl[2] * .7 + (r() * 2 - 1) * tilt]); // quase tangente à copa, com inclinação ao acaso
+      const t1 = v3n(v3x(nn, Math.abs(nn[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), t2 = v3x(nn, t1), a = r() * 6.283, ca = Math.cos(a), sa = Math.sin(a);
+      const U = [t1[0] * ca + t2[0] * sa, t1[1] * ca + t2[1] * sa, t1[2] * ca + t2[2] * sa], V = [t2[0] * ca - t1[0] * sa, t2[1] * ca - t1[1] * sa, t2[2] * ca - t1[2] * sa], s = (s0 + r() * (s1 - s0)) * szm, cell = k & 1, fl = TFLD(d[0], d[1], d[2]);
+      const ao = (.62 + .38 * cl((p[3] - .66) / .32)) * (.7 + .3 * cl((c[1] + .55) / .6)) * (.88 + r() * .24) * aom, b = G.p.length / 3;
+      for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = c[0] + (U[0] * su + V[0] * sv) * s, yy = c[1] + (U[1] * su + V[1] * sv) * s, z = c[2] + (U[2] * su + V[2] * sv) * s; G.p.push(x, yy, z);
+        const sn = v3n([x * .5 + c[0] * .5 - O[0], yy * .5 + c[1] * .5 - O[1], z * .5 + c[2] * .5 - O[2]]), mm = v3n([sn[0] * .75 + nl[0] * .25, sn[1] * .75 + nl[1] * .25, sn[2] * .75 + nl[2] * .25]); // normal "de esfera": a luz varia suave pela copa toda
+        G.n.push(mm[0], mm[1], mm[2]); G.d.push(fl[0], fl[1], fl[2]); G.o.push(ao); G.u.push(cell * .5 + (su > 0 ? .47 : .03), .5 + (sv > 0 ? .47 : .03)); G.k.push(.5); }
+      G.i.push(b, b + 1, b + 2, b, b + 2, b + 3); } } }
+function tgGeo(G, near) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(G.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(G.n, 3)); g.setAttribute('aD', new THREE.Float32BufferAttribute(G.d, 3)); g.setAttribute('aO', new THREE.Float32BufferAttribute(G.o, 1));
+  if (near) { g.setAttribute('uv', new THREE.Float32BufferAttribute(G.u, 2)); g.setAttribute('aLeafCard', new THREE.Float32BufferAttribute(G.k, 1)); }
+  g.setIndex(G.p.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(G.i, 1) : new THREE.Uint16BufferAttribute(G.i, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2); return g; }
+function crownNearGeo(C, nCards, s0, s1, seed) { const G = tgNew(); tgBlob(G, C, 1, TCORE, .1, .8);
+  for (let i = 1; i < C.L.length; i++) { const c = C.L[i], B0 = [0, -.74, 0], Q = [c[0] * .22, -.36, c[2] * .22], E = [c[0] * .92, c[1] + .06, c[2] * .92], m = LOW ? 3 : 4, cen = [], rad = []; // galho: do topo do tronco até dentro do gomo
+    for (let j = 0; j < m; j++) { const u = j / (m - 1), w = 1 - u; cen.push([w * w * B0[0] + 2 * w * u * Q[0] + u * u * E[0], w * w * B0[1] + 2 * w * u * Q[1] + u * u * E[1], w * w * B0[2] + 2 * w * u * Q[2] + u * u * E[2]]); rad.push((.062 * w + .016 * u) * (c[3] / .5)); }
+    tgTube(G, cen, rad, LOW ? 3 : 4, 1, 1, 2.2); }
+  tgCards(G, C, nCards, s0, s1, seed); return tgGeo(G, true); }
+function trunkGeo(ns, ts) { const G = tgNew(), cen = [], rad = []; for (const t of ts) { cen.push([2.6 * t * (1 - t) * Math.sin(t * 4.1 + 1), t, 2.2 * t * (1 - t) * Math.cos(t * 3.3)]); rad.push(.6 + .4 * (1 - t) + (ts.length > 2 ? .9 * Math.exp(-t * 16) : .2 * (1 - t))); }
+  tgTube(G, cen, rad, ns, 1, 2, 1); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(G.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(G.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(G.u, 2)); g.setIndex(G.i); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2); return g; }
+const TCORE = .64; // miolo da copa de perto (escuro, por trás das folhas); na sombra ele é desenhado maior, do tamanho da copa
+const TREEC = `const vec3 CANM=vec3(.232,.295,.135); const vec3 LFM=vec3(.292,.369,.171); const vec3 LFM2=vec3(.312,.392,.191);`;
+const treeVS = `attribute vec3 aD; attribute float aO; uniform vec4 dyn; uniform float wind; uniform float time;
+varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vQ; varying float vA; varying float vR;
+#ifdef NEAR
+attribute float aLeafCard; varying float vM; varying vec2 vUv;
+#endif
+void main(){ mat4 im=instanceMatrix;
+#ifdef FAR
+ vec3 dl=im[3].xyz-dyn.xyz; if(dot(dl,dl)<dyn.w){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ im[0][3]=0.;
+#endif
+ vec3 o=im[3].xyz; float seed=fract(sin(dot(o.xz,vec2(12.9898,78.233)))*43758.5453);
+ vec3 wg=vec3(fract(seed*7.13),fract(seed*13.71),fract(seed*29.37))*2.-1.;
+ vec3 p=position; p+=normalize(p-vec3(0.,.05,0.))*dot(aD,wg);
+ vec4 w=modelMatrix*im*vec4(p,1.);
+#ifndef FAR
+ float sw=wind*(p.y+.8); w.x+=sin(time*1.9+seed*40.+p.y*1.7)*sw*.07+sin(time*5.3+p.x*9.+seed*17.)*wind*.025; w.z+=cos(time*1.6+seed*31.+p.y*1.3)*sw*.05;
+#endif
+ vWp=w.xyz; vN=normalize(mat3(im)*normal); vQ=(w.xyz-o)*.5; vA=aO; vR=length(im[2].xyz);
  vec3 ic=vec3(1.);
- #ifdef USE_INSTANCING_COLOR
+#ifdef USE_INSTANCING_COLOR
  ic=instanceColor;
- #endif
- vC=trunk>.5? vec3(.37,.29,.23) : color*ic; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const treeFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float trunk; varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vL; ${FOGF} ${LIGHT}
-float th(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}
-void main(){ vec3 n=normalize(vN); float d=max(dot(n,sun),0.)*.85+.15; float s=shadowAt(vWp,n);
- float leaf=trunk>.5?1.:.84+.3*th(floor(vWp*2.6)); vec3 c=vC*leaf*(amb(n)*.95+SUNC*.62*d*s); c*=1.-.15*wet;
- gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
-/* ---------- copa das árvores: esfera irregular com sombreamento por baixo e variação de folhagem ---------- */
-function crownGeo(det) {
-  const g = new THREE.IcosahedronGeometry(1, det ?? (LOW ? 0 : 1)), p = g.attributes.position, n = p.count, col = new Float32Array(n * 3), nor = new Float32Array(n * 3);
-  const hk = (x, y, z) => { const s = Math.sin(Math.round(x * 97) * 12.9898 + Math.round(y * 97) * 78.233 + Math.round(z * 97) * 37.719) * 43758.5453; return s - Math.floor(s); };
-  for (let i = 0; i < n; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = hk(x, y, z), k2 = hk(z, x, y);
-    const lump = 1 + (k - .5) * .34 + .08 * Math.sin(x * 5.1 + z * 3.7) * Math.cos(y * 4.3); p.setXYZ(i, x * lump, y * lump * .9 - (y < -.3 ? .12 : 0), z * lump);
-    const L = Math.hypot(x, y, z) || 1; nor[i * 3] = x / L; nor[i * 3 + 1] = y / L; nor[i * 3 + 2] = z / L;
-    const sh = (.55 + .45 * (y * .5 + .5)) * (.82 + .3 * k2); col[i * 3] = sh * .97; col[i * 3 + 1] = sh; col[i * 3 + 2] = sh * .9; }
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeBoundingSphere(); return g;
+#endif
+ vC=ic;
+#ifdef NEAR
+ vM=aLeafCard; vUv=uv; if(aLeafCard>.25&&aLeafCard<.75) vUv.y-=.5*step(.68,fract(seed*91.7));
+#endif
+ vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const treeFS = `uniform sampler2D tLeaf; uniform sampler2D tCanopy; uniform sampler2D tBark; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 camP; uniform float matOn;
+varying vec3 vC; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec3 vQ; varying float vA; varying float vR;
+#ifdef NEAR
+varying float vM; varying vec2 vUv;
+#endif
+${FOGF} ${LIGHT} ${TREEC}
+vec3 canopy(vec3 n){ vec3 an=abs(n); vec2 u=an.y>max(an.x,an.z)?vQ.xz:(an.x>an.z?vQ.zy:vQ.xy); return texture2D(tCanopy,u).rgb; }
+void main(){ vec3 n=normalize(vN); vec3 V=normalize(camP-vWp); vec3 base=vC; float ao=vA; float leafy=1.; float off=0.;
+#ifdef NEAR
+ if(vM>.75){ base=texture2D(tBark,vUv).rgb*.9; leafy=0.; ao=1.; off=.3*vR; }
+ else if(vM>.25){ vec4 t=texture2D(tLeaf,vUv); float lod=clamp(log2(max(length(dFdx(vUv)),length(dFdy(vUv)))*1024.+.0001),0.,5.); float eo=abs(dot(normalize(cross(dFdx(vWp),dFdy(vWp))),V));
+  if(t.a<mix(.45,.2,lod*.2)+smoothstep(.36,.12,eo)) discard; base=vC*(t.rgb/max(t.a,.05))/(vUv.y>.5?LFM:LFM2); off=.3*vR; }
+ else { base=vC*canopy(n)/CANM*.6; off=.3*vR; }
+#endif
+#ifdef MID
+ vec3 tc=canopy(n); float ndv=abs(dot(n,V)); if(ndv<.4&&dot(tc,vec3(.3,.6,.1))<(1.3-ndv*2.6)*.26) discard;
+ base=vC*pow(tc/CANM,vec3(1.25))*.84;
+#endif
+#ifdef FAR
+ base=vC*.84;
+#endif
+ base=mix(base,vec3(dot(base,vec3(.3,.59,.11))),.1*leafy);
+ float wrap=clamp(dot(n,sun)*.62+.38,0.,1.); float s=shadowAt(vWp+n*off,n);
+ vec3 c=base*(amb(n)*(.46+.46*ao)+SUNC*(.6*wrap*s)*ao);
+ c+=base*vec3(.5,.62,.2)*(pow(max(dot(-V,sun),0.),3.)*s*.3*leafy);
+ c*=(1.-.15*wet)*mix(1.3,1.,matOn); gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+const trunkVS = `varying vec3 vN; varying vec3 vWp; varying float vD; varying vec2 vUv; varying float vH;
+void main(){ mat4 im=instanceMatrix; float L=length(im[1].xyz); vec4 w=modelMatrix*im*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(im)*vec3(normal.x,0.,normal.z)+vec3(0.,.0001,0.)); vUv=vec2(uv.x,uv.y*L/1.3); vH=position.y*L; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const trunkFS = `uniform sampler2D tBark; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec3 vN; varying vec3 vWp; varying float vD; varying vec2 vUv; varying float vH; ${FOGF} ${LIGHT}
+void main(){ vec3 n=normalize(vN); vec3 base=texture2D(tBark,vUv).rgb*mix(.68,.95,smoothstep(.3,1.5,vH)); float d=max(dot(n,sun),0.); float s=shadowAt(vWp,n);
+ vec3 c=base*(amb(n)*.85+SUNC*.6*d*s); c*=1.-.25*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+/* sombra: tudo que faz sombra é desenhado com este material só de profundidade. Ele some com as copas simples que já estão no
+   conjunto dinâmico (marcadas no 4º número da 1ª coluna da matriz) e com os cartões de folhas (a sombra da árvore de perto vem do miolo e do tronco). */
+const depthVS = `attribute float aLeafCard; uniform vec4 dyn;
+void main(){ vec4 p=vec4(position,1.); if(aLeafCard>.05&&aLeafCard<.15) p.xyz*=${(.9 / TCORE).toFixed(3)};
+#ifdef USE_INSTANCING
+ mat4 im=instanceMatrix;
+ if(im[0][3]>.5){ vec3 dl=im[3].xyz-dyn.xyz; if(dot(dl,dl)<dyn.w){ gl_Position=vec4(2.,2.,2.,1.); return; } im[0][3]=0.; }
+ p=im*p;
+#endif
+ if(aLeafCard>.25&&aLeafCard<.75){ gl_Position=vec4(2.,2.,2.,1.); return; }
+ gl_Position=projectionMatrix*modelViewMatrix*p; }`;
+const TDYN = { value: new THREE.Vector4(0, 0, 0, 0) }, TWIND = { value: 0 }, TTIME = { value: 0 }, TWET = { value: 0 }, TCAM = { value: new THREE.Vector3() };
+const TREES = { blk: new Map(), ready: false, at: null, dir: new THREE.Vector3(), ver: 0, verAt: -1, minD: 0, on: true, RN: LOW ? 110 : 150, RM: LOW ? 300 : 440, NN: LOW ? 170 : 380, NM: LOW ? 520 : 1500, nN: 0, nM: 0 };
+function treesInit() {
+  const uni = () => ({ sun: { value: SUN }, fogC: { value: FOGC }, fogD: { value: FOGD }, wet: TWET, ...SU, dyn: TDYN, wind: TWIND, time: TTIME, camP: TCAM, matOn: MATON, tLeaf: TX.leaf, tCanopy: TX.canopy, tBark: TX.bark });
+  const mat = (def, side) => new THREE.ShaderMaterial({ defines: { [def]: 1 }, extensions: { derivatives: true }, side: side || THREE.FrontSide, vertexShader: treeVS, fragmentShader: treeFS, uniforms: uni() });
+  const C0 = crownFn(TLOB[0]), C1 = crownFn(TLOB[1]), blob = (C, det) => { const G = tgNew(); tgBlob(G, C, det, 1, 0, 1); return tgGeo(G, false); };
+  TREES.gFar = blob(C0, 0); TREES.gMid = [blob(C0, LOW ? 1 : 2), blob(C1, LOW ? 1 : 2)];
+  TREES.gNear = [crownNearGeo(C0, LOW ? 52 : 72, .24, .34, 7), crownNearGeo(C1, LOW ? 90 : 128, .17, .245, 9)];
+  TREES.gTrunk = [trunkGeo(LOW ? 5 : 7, LOW ? [0, .06, .3, 1] : [0, .04, .12, .3, .62, 1]), trunkGeo(LOW ? 4 : 5, [0, 1])];
+  TREES.mFar = mat('FAR'); TREES.mMid = mat('MID'); TREES.mNear = mat('NEAR', THREE.DoubleSide);
+  TREES.mTrunk = new THREE.ShaderMaterial({ vertexShader: trunkVS, fragmentShader: trunkFS, uniforms: { sun: { value: SUN }, fogC: { value: FOGC }, fogD: { value: FOGD }, wet: TWET, ...SU, tBark: TX.bark } });
+  const im = (g, m, n, col = true) => { const o = new THREE.InstancedMesh(g, m, n); o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (col) { o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); o.instanceColor.setUsage(THREE.DynamicDrawUsage); } o.count = 0; o.frustumCulled = false; o.layers.enable(1); o.userData.kind = 'td'; scene.add(o); return o; };
+  TREES.near = [im(TREES.gNear[0], TREES.mNear, TREES.NN), im(TREES.gNear[1], TREES.mNear, TREES.NN)]; TREES.mid = [im(TREES.gMid[0], TREES.mMid, TREES.NM), im(TREES.gMid[1], TREES.mMid, TREES.NM)];
+  TREES.tNear = im(TREES.gTrunk[0], TREES.mTrunk, TREES.NN, false); TREES.tMid = im(TREES.gTrunk[1], TREES.mTrunk, TREES.NM, false); TREES.ready = true;
+}
+// medidas de uma árvore a partir da posição e do raio da copa (iguais em todos os níveis de detalhe)
+function treeDims(x, z, r) { const h1 = hsh(x * .37, z * .53), h2 = hsh(z * .71 + 3.1, x * .29 - 1.7), rr = r * 1.08, sy = r * .95 * cl(1.1 - r * .05, .66, 1) * (.88 + h1 * .24), th = 1.5 + r * .36 + h2 * .9; return [rr, sy, th + sy * .74, ((x * 13.1 + z * 7.7) % 6.28 + 6.28) % 6.28, 1.2 + h2 * .22, r >= 4.3 ? 1 : 0]; } // [raio, meia-altura, altura do centro da copa sobre o chão, giro, brilho, forma]
+function treeMat(a, o, x, y, z, rot, sx, sy, mark) { const c = Math.cos(rot), s = Math.sin(rot); a[o] = c * sx; a[o + 1] = 0; a[o + 2] = -s * sx; a[o + 3] = mark; a[o + 4] = 0; a[o + 5] = sy; a[o + 6] = 0; a[o + 7] = 0; a[o + 8] = s * sx; a[o + 9] = 0; a[o + 10] = c * sx; a[o + 11] = 0; a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1; }
+function treesAdd(key, list) { // list: [x, z, r, cr, cg, cb, y] de um bloco; guarda para o conjunto dinâmico
+  const n = list.length, arr = new Float32Array(n * 8), cells = new Map(); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for (let i = 0; i < n; i++) { const t = list[i], o = i * 8, D = treeDims(t[0], t[1], t[2]); arr[o] = t[0]; arr[o + 1] = t[6]; arr[o + 2] = t[1]; arr[o + 3] = t[2]; arr[o + 4] = t[3] / 255 * D[4]; arr[o + 5] = t[4] / 255 * D[4] * 1.04; arr[o + 6] = t[5] / 255 * D[4]; arr[o + 7] = t[6] + D[2];
+    const k = (Math.floor(t[0] / 64) + 512) * 1024 + Math.floor(t[1] / 64) + 512; let c = cells.get(k); if (!c) { c = []; cells.set(k, c); } c.push(i); x0 = Math.min(x0, t[0]); x1 = Math.max(x1, t[0]); z0 = Math.min(z0, t[1]); z1 = Math.max(z1, t[1]); }
+  TREES.blk.set(key, { arr, cells, x0, x1, z0, z1 }); TREES.ver++; }
+function treesDrop(key) { if (TREES.blk.delete(key)) TREES.ver++; }
+const _tv = new THREE.Vector3();
+function treesDyn(force) {
+  if (!TREES.ready) return; const cp = cam.position, fw = cam.getWorldDirection(_tv), on = tOn;
+  TCAM.value.copy(cp);
+  if (!force && TREES.at && TREES.ver === TREES.verAt && TREES.on === on) { const mv = Math.hypot(cp.x - TREES.at[0], cp.y - TREES.at[1], cp.z - TREES.at[2]); if (mv < Math.max(5, TREES.minD * .07) && fw.dot(TREES.dir) > .985) return; }
+  TREES.at = [cp.x, cp.y, cp.z]; TREES.dir.copy(fw); TREES.verAt = TREES.ver; TREES.on = on;
+  const RM = TREES.RM, RM2 = RM * RM, RN2 = TREES.RN * TREES.RN, L = [];
+  if (on) for (const B of TREES.blk.values()) { if (cp.x + RM < B.x0 || cp.x - RM > B.x1 || cp.z + RM < B.z0 || cp.z - RM > B.z1) continue; const a = B.arr;
+    for (let cx = Math.floor((cp.x - RM) / 64); cx <= Math.floor((cp.x + RM) / 64); cx++) for (let cz = Math.floor((cp.z - RM) / 64); cz <= Math.floor((cp.z + RM) / 64); cz++) { const c = B.cells.get((cx + 512) * 1024 + cz + 512); if (!c) continue;
+      for (const i of c) { const o = i * 8, dx = a[o] - cp.x, dy = a[o + 7] - cp.y, dz = a[o + 2] - cp.z, d2 = dx * dx + dy * dy + dz * dz; if (d2 >= RM2) continue; if (d2 > RN2 && dx * fw.x + dy * fw.y + dz * fw.z < -60) continue; L.push([d2, a, o]); } } }
+  L.sort((p, q) => p[0] - q[0]); TREES.minD = L.length ? Math.sqrt(L[0][0]) : RM;
+  let R2 = RM2; const cap = TREES.NM; if (L.length > cap) { R2 = L[cap][0]; L.length = cap; }
+  const cnt = [0, 0, 0, 0]; let nt = 0, mt = 0, nNear = 0;
+  const put = (M, k, a, o, D, mark) => { treeMat(M.instanceMatrix.array, k * 16, a[o], a[o + 7], a[o + 2], D[3], D[0], D[1], mark); const c = M.instanceColor.array; c[k * 3] = Math.min(1, a[o + 4]); c[k * 3 + 1] = Math.min(1, a[o + 5]); c[k * 3 + 2] = Math.min(1, a[o + 6]); };
+  for (const [d2, a, o] of L) { const r = a[o + 3], D = treeDims(a[o], a[o + 2], r), f = D[5], near = d2 < RN2 && nNear < TREES.NN && cnt[f] < TREES.NN, yb = a[o + 1] - .4, top = a[o + 7] - .74 * D[1] + .06, tk = .12 + .045 * r;
+    if (near) { put(TREES.near[f], cnt[f]++, a, o, D, 0); treeMat(TREES.tNear.instanceMatrix.array, nt++ * 16, a[o], yb, a[o + 2], D[3], tk, top - yb, 0); nNear++; }
+    else { if (cnt[2 + f] >= TREES.NM || mt >= TREES.NM) continue; put(TREES.mid[f], cnt[2 + f]++, a, o, D, 0); treeMat(TREES.tMid.instanceMatrix.array, mt++ * 16, a[o], yb, a[o + 2], D[3], tk, top - yb + .25 * D[1], 0); } }
+  const set = (M, n) => { M.count = n; M.visible = n > 0; M.instanceMatrix.needsUpdate = true; if (M.instanceColor) M.instanceColor.needsUpdate = true; };
+  set(TREES.near[0], cnt[0]); set(TREES.near[1], cnt[1]); set(TREES.mid[0], cnt[2]); set(TREES.mid[1], cnt[3]); set(TREES.tNear, nt); set(TREES.tMid, mt);
+  TREES.nN = nNear; TREES.nM = cnt[2] + cnt[3]; TDYN.value.set(cp.x, cp.y, cp.z, on ? R2 : 0); dirty = true;
 }
 
 /* ---------- sombras do sol (mapa de profundidade visto do sol, perto da câmera) e céu ---------- */
@@ -856,7 +1010,7 @@ function initShadow() { if (!DTEX.value) { makeDetailTex(); loadTX(); }
   const S = LOW ? 1536 : 3072; const rt = new THREE.WebGLRenderTarget(S, S, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   rt.depthTexture = new THREE.DepthTexture(S, S); rt.depthTexture.type = THREE.UnsignedIntType;
   const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 10, 6000); c.layers.set(1);
-  SHD = { rt, cam: c, S, mat: new THREE.MeshDepthMaterial(), at: null, r: 0, t: 0 }; SU.sMap.value = rt.depthTexture; SU.sTex.value.set(S, S);
+  SHD = { rt, cam: c, S, mat: new THREE.ShaderMaterial({ vertexShader: depthVS, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: { dyn: TDYN } }), at: null, r: 0, t: 0 }; SU.sMap.value = rt.depthTexture; SU.sTex.value.set(S, S);
 }
 const BIAS = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
 function updateShadow(dt, moving) {
@@ -1248,7 +1402,7 @@ async function ensureBlocksNear(first) {
     const alt = cam.position.y - hAt(ctl.target.x, ctl.target.z); const R0 = alt > 6000 ? 0 : LOW ? 1200 : 2600;
     const list = META_BLK().map(([bi, bj, nb]) => [blockDist(bi, bj), bi, bj, nb]).filter(b => b[0] <= R0 && b[3] > 0).sort((a, b) => a[0] - b[0]);
     for (const [dd, bi, bj] of list) { const k = bi + ',' + bj; if (blocks.has(k)) continue; await loadBlock(bi, bj, first); if (first) prog(.6 + .35 * Math.min(1, blocks.size / Math.max(1, list.length))); }
-    for (const [k, b] of blocks) { const [bi, bj] = k.split(',').map(Number); if (blockDist(bi, bj) > R0 + 2500 && b.group) { disposeBlock(b); blocks.delete(k); } }
+    for (const [k, b] of blocks) { const [bi, bj] = k.split(',').map(Number); if (blockDist(bi, bj) > R0 + 2500 && b.group) { disposeBlock(b); blocks.delete(k); treesDrop(k); } }
   } finally { blkBusy = false; }
 }
 function disposeBlock(b) { b.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); scene.remove(b.group); }
@@ -1553,7 +1707,7 @@ async function buildBlock(buf, bkey) { const wc = (WCOL && bkey && WCOL[bkey]) |
     { let bl = 0, ba = 0; for (let k = 0; k < nv; k++) { const a = P[k], b = P[(k + 1) % nv], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; ba = Math.atan2(b[1] - a[1], b[0] - a[0]); } } rAng = Math.round(((ba % Math.PI) + Math.PI) % Math.PI / Math.PI * 99); }
     let RQ = null; if (fl & 3) { RQ = []; for (let k = 0; k < 4; k++) { RQ.push([cx + dv.getInt16(o, true) / 10, cz + dv.getInt16(o + 2, true) / 10]); o += 4; } }
     let A2 = 0; for (let k = 0; k < nv; k++) { const p = P[k], r = P[(k + 1) % nv]; A2 += p[0] * r[1] - r[0] * p[1]; } const area = Math.abs(A2) / 2;
-    if (area < minA) continue; if (inMatriz(cx, cz) || skateBusy(cx, cz)) continue;
+    if (area < minA || (fl & 16)) continue; if (inMatriz(cx, cz) || skateBusy(cx, cz)) continue; // fl&16: prédio que estava no meio da rua e saiu
     let base = 1e9; for (const p of P) base = Math.min(base, hAt(p[0], p[1]), tY(p[0], p[1])); base -= .2;
     const pitched = (fl & 3) !== 0; let rise = 0;
     if (pitched) { const e1 = Math.hypot(RQ[1][0] - RQ[0][0], RQ[1][1] - RQ[0][1]), e2 = Math.hypot(RQ[2][0] - RQ[1][0], RQ[2][1] - RQ[1][1]); rise = Math.min(H * .42, .3 * Math.min(e1, e2)); }
@@ -1603,22 +1757,19 @@ async function buildBlock(buf, bkey) { const wc = (WCOL && bkey && WCOL[bkey]) |
     const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, extensions: { derivatives: true }, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { tTile: TX.tile, tFibro: TX.fibro, tMetal: TX.metal, tConc: TX.conc, matOn: MATON, sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU } });
     const m = new THREE.Mesh(g, mat); m.layers.enable(1); m.userData.kind = 'b'; m.userData.tile = r.i + ',' + r.j; grp.add(m);
   }
-  // árvores, separadas por ladrilho para mostrar só as próximas
+  // árvores: copa simples por ladrilho (as de perto da câmera são trocadas pelo conjunto dinâmico de treesDyn)
   if (nt) {
-    const per = new Map();
+    const per = new Map(), reg = [];
     for (let k = 0; k < nt; k++) { const x = ox + dv.getUint16(o, true) / 10, z = oz + dv.getUint16(o + 2, true) / 10, r = dv.getUint8(o + 4) / 10, cr = dv.getUint8(o + 5), cg = dv.getUint8(o + 6), cb = dv.getUint8(o + 7); o += 8;
-      if (skateBusy(x, z)) continue; const kk = tkey(x, z); let a = per.get(kk); if (!a) { a = []; per.set(kk, a); } a.push([x, z, r, cr, cg, cb]); }
-    const M4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+      if (r <= 0 || skateBusy(x, z)) continue; const kk = tkey(x, z); let a = per.get(kk); if (!a) { a = []; per.set(kk, a); } a.push([x, z, r, cr, cg, cb]); }
     for (const [kk, arr] of per) {
-      const n = arr.length, ic = new THREE.InstancedMesh(CROWN, treeMatC, n), it = new THREE.InstancedMesh(TRUNK, treeMatT, n);
-      for (let k = 0; k < n; k++) { const [x, z, r, cr, cg, cb] = arr[k]; const y = tY(x, z), trunkH = 1.4 + r * .35, rr = r * .95;
-        q4.setFromAxisAngle(up, (x * 13.1 + z * 7.7) % 6.28);
-        M4.compose(p3.set(x, y + trunkH + rr * .78, z), q4, s3.set(rr, rr * (.85 + ((x * 3.3) % 1) * .3), rr)); ic.setMatrixAt(k, M4);
-        M4.compose(p3.set(x, y + (trunkH - 1.5) / 2, z), q4, s3.set(1 + r * .08, trunkH + 1.5 + rr * .4, 1 + r * .08)); it.setMatrixAt(k, M4);
-        const f = 1.25 + ((x * 1.7 + z) % 1) * .2; col.setRGB(Math.min(1, cr / 255 * f), Math.min(1, cg / 255 * f * 1.04), Math.min(1, cb / 255 * f)); ic.setColorAt(k, col); }
-      ic.instanceMatrix.needsUpdate = true; it.instanceMatrix.needsUpdate = true; if (ic.instanceColor) ic.instanceColor.needsUpdate = true;
-      ic.frustumCulled = false; it.frustumCulled = false; ic.layers.enable(1); it.layers.enable(1); ic.userData.kind = 't'; it.userData.kind = 't'; ic.userData.tile = it.userData.tile = kk; grp.add(ic); grp.add(it);
+      const n = arr.length, ic = new THREE.InstancedMesh(TREES.gFar, TREES.mFar, n), ma = ic.instanceMatrix.array, ca = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) { const [x, z, r, cr, cg, cb] = arr[k], y = tY(x, z), D = treeDims(x, z, r); treeMat(ma, k * 16, x, y + D[2], z, D[3], D[0], D[1], 1);
+        ca[k * 3] = Math.min(1, cr / 255 * D[4]); ca[k * 3 + 1] = Math.min(1, cg / 255 * D[4] * 1.04); ca[k * 3 + 2] = Math.min(1, cb / 255 * D[4]); reg.push([x, z, r, cr, cg, cb, y]); }
+      ic.instanceColor = new THREE.InstancedBufferAttribute(ca, 3); ic.instanceMatrix.needsUpdate = true;
+      ic.frustumCulled = false; ic.layers.enable(1); ic.userData.kind = 't'; ic.userData.tile = kk; grp.add(ic);
     }
+    if (bkey) treesAdd(bkey, reg);
   }
   return grp;
 }
@@ -1627,8 +1778,6 @@ function applyLayerVis() {
   for (const b of blocks.values()) if (b.group) for (const c of b.group.children) {
     const t = tiles.get(c.userData.tile); const d = t ? t.d ?? 0 : 0, vis = t ? t.vis !== false : true;
     c.visible = vis && (c.userData.kind === 'b' ? bOn && d < BLD_D : tOn && d < TREE_D);
-    if (c.userData.kind === 't' && c.material === treeMatT) c.visible = c.visible && d < 650; // tronco some longe (a copa cobre)
-    if (c.userData.kind === 't' && c.material === treeMatC && CROWN0) { const g = d > 420 ? CROWN0 : CROWN; if (c.geometry !== g) c.geometry = g; } // copa simples longe da câmera
   }
 }
 
@@ -2065,7 +2214,7 @@ function drawSimChart() {
 let rainGeo = null, rainLines = null, rainPts = [], lastWet = -1;
 function ensureRain3D() { if (rainLines) return; const N = LOW ? 2500 : 6000; rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)); rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xdde8f0, transparent: true, opacity: .55, fog: true })); rainLines.frustumCulled = false; scene.add(rainLines); for (let i = 0; i < N; i++) rainPts.push({ x: Math.random() - .5, z: Math.random() - .5, y: Math.random(), s: .8 + Math.random() * .4 }); }
 function rainStep(dt) {
-  const mm = rOn ? rainAt3D() : 0; const wet = cl(mm / 12, 0, .8); if (wet !== lastWet) { lastWet = wet; for (const t of tiles.values()) t.u.wet.value = wet; wallMat.uniforms.wet.value = wet; dirty = true; }
+  const mm = rOn ? rainAt3D() : 0; const wet = cl(mm / 12, 0, .8); if (wet !== lastWet) { lastWet = wet; for (const t of tiles.values()) t.u.wet.value = wet; wallMat.uniforms.wet.value = wet; TWET.value = wet; dirty = true; } TWIND.value = cl(mm / 14, 0, 1);
   if (mm < .2) { if (rainLines && rainLines.visible) { rainLines.visible = false; dirty = true; } return false; } ensureRain3D(); rainLines.visible = true;
   const dist = cam.position.distanceTo(ctl.target), box = cl(dist * 1.2, 60, 1500), hgt = box * .8, n = Math.round(cl(mm / 20, .15, 1) * rainPts.length), pos = rainGeo.attributes.position.array, c = street ? cam.position : ctl.target; const L = Math.max(1.2, box / 60);
   for (let i = 0; i < n; i++) { const p = rainPts[i]; p.y -= dt * 9 / hgt * 3 * p.s; if (p.y < 0) { p.y += 1; p.x = Math.random() - .5; p.z = Math.random() - .5; } const X = c.x + p.x * box, Z = c.z + p.z * box, Y = c.y - box * .1 + p.y * hgt; pos.set([X, Y, Z, X + L * .08, Y + L, Z], i * 6); }
@@ -2133,7 +2282,7 @@ function loop(now) {
   if (!active) return;
   const dt = Math.min(.05, (now - last) / 1000); last = now; clock += dt;
   if (street) { streetStep(dt); dirty = true; } else stepNav(dt);
-  wallMat.uniforms.cam.value.copy(cam.position); waterMat.uniforms.cam.value.copy(cam.position);
+  wallMat.uniforms.cam.value.copy(cam.position); waterMat.uniforms.cam.value.copy(cam.position); TCAM.value.copy(cam.position); TTIME.value = clock;
   lodT += dt; if ((dirty && lodT > .12) || lodT > .5 || pendingRefresh) { lodT = 0; pendingRefresh = false; updateLOD(); }
   blkT += dt; if (blkT > (interacting ? 2 : .8)) { blkT = 0; ensureBlocksNear(false); }
   if (!$('mbasin').hidden && bMode === 'r' && RF.length > 1) { bAnim += dt; if (bAnim > (bIdx === RF.length - 1 ? 1.8 : .4)) { bAnim = 0; bIdx = (bIdx + 1) % RF.length; drawBasin(); } }
@@ -2150,6 +2299,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ SU, exitStreet, TX, hAt, progs: () => R.info.programs.map(p => [p.name, p.cacheKey.slice(0, 60), p.diagnostics ? p.diagnostics.runnable : "ok", p.diagnostics ? (p.diagnostics.fragmentShader.log || "").slice(0, 300) : ""]), carsInfo: () => CARS.kinds.map(K => [K.k.liv || 0, K.body.count, K.bodyN.count]), bench: (n = 10) => { const g = R.getContext(), px = new Uint8Array(4); R.render(scene, cam); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const t = performance.now(); for (let i = 0; i < n; i++) { R.render(scene, cam); } g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const info = R.info.render; return { ms: (performance.now() - t) / n, calls: info.calls, tris: info.triangles }; }, get CARS() { return CARS; }, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, exitStreet, TREES, treesDyn, TWIND, TTIME, TX, hAt, progs: () => R.info.programs.map(p => [p.name, p.cacheKey.slice(0, 60), p.diagnostics ? p.diagnostics.runnable : "ok", p.diagnostics ? (p.diagnostics.fragmentShader.log || "").slice(0, 300) : ""]), carsInfo: () => CARS.kinds.map(K => [K.k.liv || 0, K.body.count, K.bodyN.count]), bench: (n = 10) => { const g = R.getContext(), px = new Uint8Array(4); R.render(scene, cam); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const t = performance.now(); for (let i = 0; i < n; i++) { R.render(scene, cam); } g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const info = R.info.render; return { ms: (performance.now() - t) / n, calls: info.calls, tris: info.triangles }; }, get CARS() { return CARS; }, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
