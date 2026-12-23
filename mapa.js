@@ -1587,7 +1587,7 @@ function walkToPoint(x, z) { const sn = snapRoad(x, z); street.walk = { x, z, e:
 
 
 /* ---------- fotos reais de rua (Mapillary, CC BY-SA) quando o site está hospedado e há token em config.js ---------- */
-const MLY_TOKEN = (window.TAQ_CONFIG && window.TAQ_CONFIG.mapillaryToken) || '';
+const MLY_TOKEN = String((window.TAQ_CONFIG && window.TAQ_CONFIG.mapillaryToken) || '').trim(); // tira espaços colados sem querer
 const MLY_ON = location.protocol.startsWith('http') && !/(claude|anthropic|claudeusercontent)/.test(location.hostname) && /^MLY\|/.test(MLY_TOKEN);
 let mlyViewer = null, mlyLib = null, mlyCache = new Map();
 function m2ll(x, z) { const N = 2 ** 18 * 256, X = x / META.mpp + X0m, Y = z / META.mpp + Y0m; return [X / N * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / N))) * 180 / Math.PI]; }
@@ -1857,6 +1857,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ SU, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
