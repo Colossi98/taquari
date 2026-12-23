@@ -1010,7 +1010,7 @@ function initShadow() { if (!DTEX.value) { makeDetailTex(); loadTX(); }
   const S = LOW ? 1536 : 3072; const rt = new THREE.WebGLRenderTarget(S, S, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   rt.depthTexture = new THREE.DepthTexture(S, S); rt.depthTexture.type = THREE.UnsignedIntType;
   const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 10, 6000); c.layers.set(1);
-  SHD = { rt, cam: c, S, mat: new THREE.ShaderMaterial({ vertexShader: depthVS, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: { dyn: TDYN } }), at: null, r: 0, t: 0 }; SU.sMap.value = rt.depthTexture; SU.sTex.value.set(S, S);
+  SHD = { rt, cam: c, S, mat: new THREE.ShaderMaterial({ index0AttributeName: 'position', vertexShader: depthVS, fragmentShader: 'void main(){ gl_FragColor=vec4(1.); }', uniforms: { dyn: TDYN } }), at: null, r: 0, t: 0 }; SU.sMap.value = rt.depthTexture; SU.sTex.value.set(S, S);
 }
 const BIAS = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
 function updateShadow(dt, moving) {
