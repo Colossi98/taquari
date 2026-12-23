@@ -808,6 +808,7 @@ function mergeCol(list) { // [[geometria, [r,g,b]], ...] -> uma geometria com co
 }
 
 
+const POLE_W = [[-.4, 10.17], [.45, 10.17], [1.3, 10.17], [.24, 8.4], [.24, 8.0], [.24, 7.6], [-.16, 6.35], [.16, 6.1]]; // pontos dos fios no poste: 3 de média tensão, 3 de baixa, 2 de telefonia/internet
 /* ---------- letreiros com o nome real das lojas (lugares do Overture/OSM), na fachada voltada para a rua ---------- */
 let SIGNS = null;
 const SIGN_COL = { food: ['#c62828', '#f2b705', '#d84315', '#6d1b1b'], shop: ['#1f4e9e', '#202124', '#7b1fa2', '#00796b', '#e65100', '#ad1457', '#f5f5f5'], health: ['#1b8a4b', '#0b6e4f', '#ffffff'], car: ['#0d47a1', '#263238', '#b71c1c'], svc: ['#37474f', '#5d4037', '#283593', '#f5f5f5'] };
@@ -908,10 +909,17 @@ function initCars() {
     const body = new THREE.InstancedMesh(g, mat, MAXP + MAXM), wh = new THREE.InstancedMesh(wg, wheelMat, MAXP + MAXM);
     body.setColorAt(0, new THREE.Color(1, 1, 1)); body.layers.enable(1); wh.layers.enable(1); body.count = 0; wh.count = 0; body.frustumCulled = false; wh.frustumCulled = false; scene.add(body); scene.add(wh);
     return { body, wh, mat, k, list: [] }; }), at: null, mov: [], MAXM };
-  const pl = [new THREE.CylinderGeometry(.07, .11, 8, 6).translate(0, 4, 0), new THREE.BoxGeometry(1.7, .09, .09).translate(.8, 7.9, 0), new THREE.BoxGeometry(.55, .14, .26).translate(1.6, 7.82, 0)];
-  CARS.poles = new THREE.InstancedMesh(mergeGeo(pl), new THREE.MeshLambertMaterial({ color: 0x8a8d90 }), LOW ? 300 : 900); CARS.poles.count = 0; CARS.poles.frustumCulled = false; CARS.poles.layers.enable(1); scene.add(CARS.poles);
   const B = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z), Cy = (r, h, x, y, z, s = 8) => new THREE.CylinderGeometry(r, r, h, s).translate(x, y, z);
   const vm = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // poste de concreto da rede elétrica (padrão das ruas gaúchas): cruzeta com isoladores, armação da baixa tensão, luminária LED; x local aponta para a rua
+  const conc = [.63, .62, .59], porc = [.80, .80, .77], dk = [.16, .16, .17];
+  const poleG = mergeCol([[new THREE.CylinderGeometry(.085, .15, 10.5, 10).translate(0, 5.25, 0), conc], [B(2.3, .11, .1, .45, 10.0, 0), [.56, .55, .52]],
+    ...POLE_W.slice(0, 3).map(([x, y]) => [Cy(.045, .17, x, y - .03, 0, 6), porc]), [B(.06, 1.15, .08, .12, 8.0, 0), dk], ...[8.4, 8.0, 7.6].map(y => [Cy(.04, .07, .19, y, 0, 6), porc]),
+    [B(1.9, .06, .06, .95, 8.95, 0), [.5, .51, .53]], [B(.58, .13, .26, 1.85, 8.9, 0), [.42, .43, .45]], [B(.5, .02, .2, 1.85, 8.83, 0), [1.05, 1.03, .95]], [B(.2, .32, .14, -.12, 5.9, 0), dk]]);
+  CARS.poles = new THREE.InstancedMesh(poleG, vm, LOW ? 300 : 900); CARS.poles.count = 0; CARS.poles.frustumCulled = false; CARS.poles.layers.enable(1); scene.add(CARS.poles);
+  const trafoG = mergeCol([[Cy(.33, .95, -.5, 8.95, 0, 12), [.52, .54, .56]], [Cy(.34, .06, -.5, 9.45, 0, 12), [.45, .47, .49]], [B(.4, .08, .08, -.2, 9.2, 0), dk], ...[-.62, -.5, -.38].map(x => [Cy(.03, .25, x, 9.6, 0, 6), porc])]);
+  CARS.trafo = new THREE.InstancedMesh(trafoG, vm, LOW ? 80 : 240); CARS.trafo.count = 0; CARS.trafo.frustumCulled = false; CARS.trafo.layers.enable(1); scene.add(CARS.trafo);
+  CARS.wires = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1c1c1d, fog: true })); CARS.wires.frustumCulled = false; scene.add(CARS.wires);
   const sigG = mergeCol([[Cy(.07, 4.3, 0, 2.15, 0), [.2, .21, .22]], [B(.28, 1.0, .34, 0, 3.75, 0), [.06, .06, .06]], [B(.04, .2, .2, .17, 4.05, 0), [1.4, .15, .1]], [B(.04, .2, .2, .17, 3.75, 0), [.35, .25, .05]], [B(.04, .2, .2, .17, 3.45, 0), [.05, .25, .1]], [B(.34, .06, .4, 0, 4.28, 0), [.06, .06, .06]]]);
   const busG = mergeCol([[B(3.4, .08, 1.7, 0, 2.55, 0), [.55, .57, .6]], [B(3.3, 1.75, .04, 0, 1.45, -.75), [.45, .55, .6]], [Cy(.05, 2.5, -1.6, 1.25, -.75), [.3, .3, .32]], [Cy(.05, 2.5, 1.6, 1.25, -.75), [.3, .3, .32]], [B(2.6, .08, .4, 0, .48, -.45), [.5, .38, .25]], [B(.9, 1.6, .05, 1.2, 1.4, .72), [.2, .45, .75]]]);
   const stopG = mergeCol([[Cy(.04, 2.3, 0, 1.15, 0, 6), [.6, .6, .6]], [new THREE.CylinderGeometry(.38, .38, .03, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 2).translate(.03, 2.25, 0), [.75, .08, .07]]]);
@@ -936,12 +944,21 @@ function placeCars(cx, cz) { // carros estacionados e em movimento perto do cent
     if (e[3] >= 30 && mov.length < CARS.MAXM) { const nC = Math.floor(L / 70 + hsh(ei, 7) * 1.5); for (let c = 0; c < nC && mov.length < CARS.MAXM; c++) mov.push({ e: ei, s: hsh(ei, c) * L, dir: owE ? owE : (hsh(c, ei) > .5 ? 1 : -1), v: 7 + hsh(ei, c + 3) * 6, k: carKind(hsh(c + 9, ei)), col: Math.floor(hsh(c, ei * 2) * CARCOL.length) }); }
   }
   CARS.mov = mov; CARS.at = [cx, cz];
-  let np = 0; for (let ei = 0; ei < ROADS.edges.length && np < CARS.poles.instanceMatrix.count; ei++) { const e = ROADS.edges[ei], g = e[6]; if (e[3] < 30 || e[3] >= 70 || Math.abs(g[0] - cx) > R0 || Math.abs(g[1] - cz) > R0) continue; // postes de luz
-    const hw = RW(e[3]), E = edgeGeom(ei), L = E._c[E._c.length - 1];
-    for (let d = 12, sg = 1; d < L - 6 && np < CARS.poles.instanceMatrix.count; d += 34, sg = -sg) { const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-      const off = hw + .55, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0) continue;
-      q.setFromAxisAngle(up, Math.atan2(dx * sg, dz * sg)); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); CARS.poles.setMatrixAt(np++, Mt); } }
-  CARS.poles.count = np; CARS.poles.instanceMatrix.needsUpdate = true;
+  // postes de concreto de um lado da rua, a cada ~36 m, com fios entre eles (padrão urbano; não é a posição real de cada poste)
+  let np = 0, nt = 0; const WV = [], nW = LOW ? 5 : POLE_W.length, sub = LOW ? 3 : 6;
+  const cand = []; for (let ei = 0; ei < ROADS.edges.length; ei++) { const e = ROADS.edges[ei], g = e[6]; if (e[3] < 30 || e[3] >= 70) continue; let dm = 1e9; for (let i = 0; i < g.length; i += 2) dm = Math.min(dm, Math.hypot(g[i] - cx, g[i + 1] - cz)); if (dm < R0) cand.push([dm, ei]); } cand.sort((a, b) => a[0] - b[0]); // mais perto primeiro
+  for (const [, ei] of cand) { if (np >= CARS.poles.instanceMatrix.count) break; const e = ROADS.edges[ei];
+    const hw = RW(e[3]), E = edgeGeom(ei), L = E._c[E._c.length - 1], sg = hsh(ei, 11) > .5 ? 1 : -1, n = Math.max(1, Math.round((L - 10) / 36)), st = (L - 10) / n; let prev = null;
+    for (let k = 0; k <= n && np < CARS.poles.instanceMatrix.count; k++) { const d = 5 + k * st, a = ptAt(ei, Math.max(0, d - 1)), b = ptAt(ei, Math.min(L, d + 1)); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const off = hw + .6, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0 || (typeof SKATE !== 'undefined' && inPolyP(SKATE.poly, x, z))) { prev = null; continue; }
+      const y0 = tY(x, z) + .33, ux = dz * sg, uz = -dx * sg; q.setFromAxisAngle(up, Math.atan2(dx * sg, dz * sg)); Mt.compose(p.set(x, y0, z), q, s1); CARS.poles.setMatrixAt(np++, Mt);
+      if (hsh(ei, k + 31) < .22 && nt < CARS.trafo.instanceMatrix.count) CARS.trafo.setMatrixAt(nt++, Mt);
+      const at = POLE_W.slice(0, nW).map(([lx, ly]) => [x + ux * lx, y0 + ly, z + uz * lx]);
+      if (prev) { const span = Math.hypot(x - prev.x, z - prev.z); if (span < 60) for (let w = 0; w < nW; w++) { const A = prev.at[w], Bp = at[w], sag = span * (w < 3 ? .011 : w < 6 ? .016 : .024);
+        for (let i = 0; i < sub; i++) { const t0 = i / sub, t1 = (i + 1) / sub; for (const t of [t0, t1]) WV.push(A[0] + (Bp[0] - A[0]) * t, A[1] + (Bp[1] - A[1]) * t - sag * 4 * t * (1 - t), A[2] + (Bp[2] - A[2]) * t); } } }
+      prev = { x, z, at }; } }
+  CARS.poles.count = np; CARS.poles.instanceMatrix.needsUpdate = true; CARS.trafo.count = nt; CARS.trafo.instanceMatrix.needsUpdate = true;
+  CARS.wires.geometry.dispose(); const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(WV, 3)); CARS.wires.geometry = wg;
   if (ROADS._pts) { const put = (mesh, list, fn) => { let k = 0; for (const it of list) { if (k >= mesh.instanceMatrix.count) break; if (Math.hypot(it[0] - cx, it[1] - cz) > R0) continue; for (const [x, z, yaw] of fn(it)) { if (k >= mesh.instanceMatrix.count) break; q.setFromAxisAngle(up, yaw); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); mesh.setMatrixAt(k++, Mt); } } mesh.count = k; mesh.instanceMatrix.needsUpdate = true; };
     const frame = (ei, d) => { const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
     put(CARS.sig, ROADS._pts.sg, ([x, z, ei, d]) => { const [dx, dz] = frame(ei, d), hw = RW(ROADS.edges[ei][3]), ow = (ROADS._osm.get(ei) || [0])[0], out = [];
@@ -965,7 +982,7 @@ function moveCars(dt, force) {
   CARS.kinds.forEach((K, k) => { K.body.count = K.wh.count = cnt[k]; K.body.instanceMatrix.needsUpdate = true; K.wh.instanceMatrix.needsUpdate = true; if (K.body.instanceColor) K.body.instanceColor.needsUpdate = true; });
 }
 function carsStep(dt) { // devolve true se precisa redesenhar
-  const close = street || V.dist < 900; if (CARS) { const fv = !!(street || V.dist < 500) && BASE === 'sat'; CARS.poles.visible = fv; for (const k of ['sig', 'bus', 'stop']) if (CARS[k]) CARS[k].visible = fv; } if (!carsOn || !close || BASE !== 'sat') { if (CARS) for (const K of CARS.kinds) { K.body.visible = K.wh.visible = false; } return false; }
+  const close = street || V.dist < 900; if (CARS) { const fv = !!(street || V.dist < 500) && BASE === 'sat'; CARS.poles.visible = fv; for (const k of ['trafo', 'wires', 'sig', 'bus', 'stop']) if (CARS[k]) CARS[k].visible = fv; } if (!carsOn || !close || BASE !== 'sat') { if (CARS) for (const K of CARS.kinds) { K.body.visible = K.wh.visible = false; } return false; }
   if (!ROADS) { roadsNear(); return false; } if (!CARS) initCars();
   const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z;
   if (!CARS.at || Math.hypot(CARS.at[0] - cx, CARS.at[1] - cz) > 220) placeCars(cx, cz);
@@ -1857,6 +1874,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ SU, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, get CARS() { return CARS; }, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
