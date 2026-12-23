@@ -276,6 +276,17 @@ const ll2m = (lon, lat) => { const N = 2 ** 18 * 256, X = (lon + 180) / 360 * N,
 let X0m = 0, Y0m = 0;
 
 /* ---------- shaders ---------- */
+/* bowls da Pista de Skate Negretti (contorno lido da foto aérea; profundidades estimadas pelos vídeos). O terreno some dentro deles. */
+const BOWLS = [
+  { a: [16.3, -125, 9.8], b: [7, -125.5, 7.3], k: 4, D: 2.7, R: 2.4, sh: [3.5, -125.5, 5.5], shIn: 1, Dsh: 1.4, W2: 1.6 }, // bowl grande: fundo redondo a leste, rasa a oeste com a curva em S
+  { a: [6.5, -96, 9], b: [0.5, -100, 5], k: 3, D: 2.4, R: 2.1, sh: [0.8, -100.2, 4.2], shIn: -1, Dsh: 1.7, W2: 1.4 } ]; // bowl sul: bolso mais fundo no canto noroeste
+const smx = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * .25; };
+function bowlS(B, x, z) { return smx(B.a[2] - Math.hypot(x - B.a[0], z - B.a[1]), B.b[2] - Math.hypot(x - B.b[0], z - B.b[1]), B.k); }
+function bowlY(B, x, z) { const s = bowlS(B, x, z); if (s <= 0) return 0; const V = B.D - B.R, e = .07; let yw; if (s < e) yw = -V * s / e; else { const t = s - e; yw = t < B.R ? -V - Math.sqrt(Math.max(0, B.R * B.R - (B.R - t) * (B.R - t))) : -B.D; }
+  const si = B.shIn * (B.sh[2] - Math.hypot(x - B.sh[0], z - B.sh[1])), t2 = Math.min(Math.max(-si, 0) / B.W2, 1), ys = -B.Dsh - (B.D - B.Dsh) * (1 - Math.cos(Math.PI * t2)) / 2; return Math.min(0, smx(yw, ys, .5)); }
+const glf = v => (+v).toFixed(3);
+const BOWLGL = `float smx(float a,float b,float k){ float h=max(k-abs(a-b),0.)/k; return max(a,b)+h*h*k*.25; }
+bool inBowl(vec2 p){ ${BOWLS.map(B => `if(smx(${glf(B.a[2])}-length(p-vec2(${glf(B.a[0])},${glf(B.a[1])})),${glf(B.b[2])}-length(p-vec2(${glf(B.b[0])},${glf(B.b[1])})),${glf(B.k)})>-.03) return true;`).join(' ')} return false; }`;
 const FOGF = `float fogF(float d){ return 1.0-exp(-fogD*fogD*d*d); }`;
 const LIGHT = `uniform sampler2D sMap; uniform mat4 sM; uniform float sOn; uniform vec2 sTex;
 float shadowAt(vec3 wp, vec3 n){ if(sOn<.5) return 1.; vec4 p=sM*vec4(wp+n*.3,1.); vec3 q=p.xyz/p.w; if(q.x<.001||q.x>.999||q.y<.001||q.y>.999||q.z>.999) return 1.;
@@ -289,9 +300,9 @@ const SU = { sMap: { value: null }, sM: { value: new THREE.Matrix4() }, sOn: { v
 
 const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW;
 void main(){ vUv=rect.xy+loc*rect.zw; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT}
+const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT} ${BOWLGL}
 float th(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float tn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(th(i),th(i+vec2(1,0)),f.x),mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x),f.y);}
-void main(){ vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9; vec3 bl=(texture2D(tex,vUv+vec2(du.x,0.)).rgb+texture2D(tex,vUv-vec2(du.x,0.)).rgb+texture2D(tex,vUv+vec2(0.,du.y)).rgb+texture2D(tex,vUv-vec2(0.,du.y)).rgb)*.25; c=clamp(c+(c-bl)*.55,0.,1.); c=pow(c,vec3(.9))*1.03; c=.05+c*.95; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+void main(){ if(inBowl(vW.xz)) discard; vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9; vec3 bl=(texture2D(tex,vUv+vec2(du.x,0.)).rgb+texture2D(tex,vUv-vec2(du.x,0.)).rgb+texture2D(tex,vUv+vec2(0.,du.y)).rgb+texture2D(tex,vUv-vec2(0.,du.y)).rgb)*.25; c=clamp(c+(c-bl)*.55,0.,1.); c=pow(c,vec3(.9))*1.03; c=.05+c*.95; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
 const roofVS = `attribute float aP; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW;
 void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec2 l=(w.xz-org)/T; vUv=rect.xy+l*rect.zw; vN=normal; vP=aP; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
 const roofFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF} ${LIGHT}
@@ -809,7 +820,7 @@ function buildSigns(cx, cz) {
   if (SIGNS) { for (const m of SIGNS.meshes) { m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); scene.remove(m); } }
   SIGNS = { at: [cx, cz], meshes: [] };
   const groups = { food: 1, shop: 1, health: 1, car: 1, svc: 1 };
-  const cand = SEARCH.places.filter(p => groups[p.g] && (p.q || 0) >= .5 && Math.hypot(p.x - cx, p.z - cz) < R0 && !/^Lugar$/.test(p.c));
+  const cand = SEARCH.places.filter(p => groups[p.g] && (p.q || 0) >= .5 && Math.hypot(p.x - cx, p.z - cz) < R0 && !/^Lugar$/.test(p.c) && !/^JamRock Skateboarding$/i.test(p.n));
   cand.sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz));
   const used = new Map(); const signs = [];
   for (const p of cand) { if (signs.length >= (LOW ? 84 : 252)) break;
@@ -987,25 +998,222 @@ async function loadBlock(bi, bj) {
 }
 
 
-/* ---------- Pista de Skate Negretti (contorno do OpenStreetMap): piso de concreto com juntas; o desenho dos obstáculos vem da foto aérea ---------- */
+/* ---------- Pista de Skate Negretti e JamRock Skateboarding ----------
+   Contorno da pista: OpenStreetMap. Posição e forma dos bowls, rampas, caixotes e corrimãos: foto aérea.
+   Alturas, profundidades e acabamento (concreto, coping de aço, bordas verde-limão): fotos e vídeos do local.
+   JamRock: containers verdes com o letreiro vermelho, como nas fotos (a cobertura branca da foto aérea). */
 const SKATE = {"poly": [[-32.89, -128.92], [3.24, -73.03], [9.22, -81.35], [19.35, -93.82], [24.3, -105.01], [27.42, -119.56], [24.82, -139.32], [24.3, -144.78], [21.44, -147.12], [17.54, -147.37]], "mid": [-4.66, -112.96], "ax": [-0.1677, 0.9858], "L": 76.1, "W": 61.03};
-let skateMesh = null;
+const JAM = { f0: [-40.9, -119.7], d: [0.53, 0.848], L: 20, dep: 2.44 }; // frente (lado da pista) começa no canto norte
+let skateGrp = null;
+function inPolyP(P, x, z) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, zi] = P[i], [xj, zj] = P[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; }
+function skateBusy(x, z) { // nem árvore nem prédio genérico dentro dos bowls ou do container
+  for (const B of BOWLS) if (bowlS(B, x, z) > -1.2) return true;
+  const rx = x - JAM.f0[0], rz = z - JAM.f0[1], s = rx * JAM.d[0] + rz * JAM.d[1], n = rx * JAM.d[1] - rz * JAM.d[0];
+  return s > -1 && s < JAM.L + 1 && n > -JAM.dep - 1.5 && n < 1;
+}
+function skatePlane() { // piso da pista: plano ajustado ao relevo, sempre acima do terreno (a pista é elevada, com mureta)
+  const P = SKATE.poly; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [x, z] of P) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  const pts = []; for (let x = x0; x <= x1; x += 2) for (let z = z0; z <= z1; z += 2) if (inPolyP(P, x, z)) pts.push([x, z, tY(x, z)]); for (const [x, z] of P) pts.push([x, z, tY(x, z)]);
+  const mx = SKATE.mid[0], mz = SKATE.mid[1]; let S = [0, 0, 0, 0, 0, 0, 0, 0, 0], R3 = [0, 0, 0];
+  for (const [x, z, y] of pts) { const v = [1, x - mx, z - mz]; for (let i = 0; i < 3; i++) { R3[i] += v[i] * y; for (let j = 0; j < 3; j++) S[i * 3 + j] += v[i] * v[j]; } }
+  const det = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+  const D = det(S) || 1, sol = [0, 1, 2].map(k => { const m = S.slice(); for (let i = 0; i < 3; i++) m[i * 3 + k] = R3[i]; return det(m) / D; });
+  let mr = 0; for (const [x, z, y] of pts) mr = Math.max(mr, y - (sol[0] + sol[1] * (x - mx) + sol[2] * (z - mz)));
+  const off = .45 + Math.min(mr, .9);
+  const f = (x, z) => sol[0] + off + sol[1] * (x - mx) + sol[2] * (z - mz); f.n = (() => { const L = Math.hypot(sol[1], 1, sol[2]); return [-sol[1] / L, 1 / L, -sol[2] / L]; })(); return f;
+}
+function bowlRim(B, target, N) { // contorno do bowl (s = target), andando em raios a partir do centro
+  const cx = (B.a[0] + B.b[0]) / 2, cz = (B.a[1] + B.b[1]) / 2, out = [];
+  for (let i = 0; i < N; i++) { const a = i / N * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a); let r = 0; while (r < 30 && bowlS(B, cx + dx * r, cz + dz * r) > target) r += .25;
+    let lo = Math.max(0, r - .25), hi = r; for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (bowlS(B, cx + dx * m, cz + dz * m) > target) lo = m; else hi = m; } out.push([cx + dx * lo, cz + dz * lo]); }
+  return out;
+}
+const skateVS = `attribute vec3 color; attribute float aA; varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vD; varying float vA;
+void main(){ vC=color; vA=aA; vN=normalize(mat3(modelMatrix)*normal); vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const skateFS = `uniform sampler2D tex; uniform vec4 rect; uniform vec2 org; uniform float T; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet;
+varying vec3 vC; varying vec3 vN; varying vec3 vW; varying float vD; varying float vA; ${FOGF} ${LIGHT} ${ROADN}
+float shS(vec3 w,vec3 n){ return .25*(shadowAt(w+vec3(.2,0.,.07),n)+shadowAt(w+vec3(-.07,0.,.2),n)+shadowAt(w+vec3(-.2,0.,-.07),n)+shadowAt(w+vec3(.07,0.,-.2),n)); }
+void main(){ vec3 n=normalize(vN); vec2 q=vW.xz; vec3 c=vC; float A=max(fwidth(q.x),.003); vec2 p3=q+vW.y*vec2(.71,.37);
+ float sat=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));
+ if(vA>.5&&vA<1.5){ vec2 uv=rect.xy+((q-org)/T)*rect.zw; vec3 img=texture2D(tex,clamp(uv,.001,.999)).rgb; float l=dot(img,vec3(.3,.59,.11));
+  float j=max(1.-smoothstep(.02,.02+A*1.5,abs(fract(q.x/3.)-.5)*3.-1.48),1.-smoothstep(.02,.02+A*1.5,abs(fract(q.y/3.)-.5)*3.-1.48));
+  c*=.93+.14*clamp(l/.55,0.,1.4); c=mix(c,c*.78,j*.5); float g=img.g-max(img.r,img.b); c=mix(c,img*1.12+vec3(0.,.025,0.),smoothstep(.012,.05,g)); }
+ else if(vA>1.5){ vec2 r=vec2(q.x*.7071+q.y*.7071,-q.x*.7071+q.y*.7071)*vec2(5.,10.); float row=floor(r.y); r.x+=mod(row,2.)*.5; vec2 f=fract(r);
+  float e=min(min(f.x,1.-f.x)*2.,min(f.y,1.-f.y)*1.); float gap=1.-smoothstep(.04,.04+A*8.,e); float tone=hh(floor(r)+vec2(row*3.1,0.));
+  c=mix(vec3(.50,.43,.38),vec3(.58,.55,.50),tone)*(.92+.12*nz(q*.6)); c*=1.-.35*gap; }
+ float sp=(sat<.12)?1.:.4; c*=1.+sp*(.06*nz(p3*.5)-.03+.035*nz(p3*7.)-.0175); c*=1.-sp*.07*smoothstep(.66,.86,nz(p3*.6+7.)); c*=.95+.05*abs(n.y);
+ float d=max(dot(n,sun),0.); c*=amb(n)*1.0+SUNC*.6*d*(vD<60.?shS(vW,n):shadowAt(vW,n));
+ c*=1.-.25*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+const skateTexFS = `uniform sampler2D map; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vD; ${FOGF} ${LIGHT}
+void main(){ vec4 t=texture2D(map,vUv); if(t.a<.5) discard; vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n; float d=max(dot(n,sun),0.); vec3 c=t.rgb*(amb(n)*.9+SUNC*.6*d*shadowAt(vW,n)); c*=1.-.2*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+const skateTexVS = `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vD; void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal); vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+
+function skateGeo() { // acumulador: posição, normal, cor e tipo de piso (0 objeto, 1 piso da pista, 2 bloquete)
+  const G = { P: [], N: [], C: [], A: [] };
+  G.v = (p, n, c, a = 0) => { G.P.push(p[0], p[1], p[2]); G.N.push(n[0], n[1], n[2]); G.C.push(c[0], c[1], c[2]); G.A.push(a); };
+  G.tri = (a, b, c, n, col, ai = 0) => { G.v(a, n, col, ai); G.v(b, n, col, ai); G.v(c, n, col, ai); };
+  G.quad = (a, b, c, d, n, col, ai = 0) => { G.tri(a, b, c, n, col, ai); G.tri(a, c, d, n, col, ai); };
+  G.face = (pts, col, ctr) => { const [a, b, c] = pts; const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz) || 1; let n = [nx / L, ny / L, nz / L];
+    if (ctr) { let gx = 0, gy = 0, gz = 0; for (const p of pts) { gx += p[0]; gy += p[1]; gz += p[2]; } gx = gx / pts.length - ctr[0]; gy = gy / pts.length - ctr[1]; gz = gz / pts.length - ctr[2]; if (gx * n[0] + gy * n[1] + gz * n[2] < 0) n = n.map(v => -v); }
+    for (let i = 1; i + 1 < pts.length; i++) G.tri(pts[0], pts[i], pts[i + 1], n, col); };
+  G.cyl = (x, z, r, y0, y1, col, seg = 8) => { for (let k = 0; k < seg; k++) { const a0 = k / seg * 6.2832, a1 = (k + 1) / seg * 6.2832, am = (a0 + a1) / 2; const p = a => [x + Math.cos(a) * r, z + Math.sin(a) * r]; const A = p(a0), B = p(a1);
+    G.v([A[0], y0, A[1]], [Math.cos(a0), 0, Math.sin(a0)], col); G.v([B[0], y0, B[1]], [Math.cos(a1), 0, Math.sin(a1)], col); G.v([B[0], y1, B[1]], [Math.cos(a1), 0, Math.sin(a1)], col);
+    G.v([A[0], y0, A[1]], [Math.cos(a0), 0, Math.sin(a0)], col); G.v([B[0], y1, B[1]], [Math.cos(a1), 0, Math.sin(a1)], col); G.v([A[0], y1, A[1]], [Math.cos(a0), 0, Math.sin(a0)], col); G.tri([x, y1, z], [B[0], y1, B[1]], [A[0], y1, A[1]], [0, 1, 0], col); } };
+  // caixa orientada: centro (cx,cz), eixo u (comprimento 2hl), largura 2hw, de y0 a y1; normais para fora
+  G.box = (cx, cz, ux, uz, hl, hw, y0, y1, col, colTop) => { const vx = -uz, vz = ux; const c = (a, b, y) => [cx + ux * hl * a + vx * hw * b, y, cz + uz * hl * a + vz * hw * b];
+    const sides = [[1, 0, [ux, 0, uz]], [-1, 0, [-ux, 0, -uz]], [0, 1, [vx, 0, vz]], [0, -1, [-vx, 0, -vz]]];
+    for (const [a, b, n] of sides) { let p, q; if (a) { p = c(a, -1, 0); q = c(a, 1, 0); } else { p = c(-1, b, 0); q = c(1, b, 0); } G.quad([p[0], y0, p[2]], [q[0], y0, q[2]], [q[0], y1, q[2]], [p[0], y1, p[2]], n, col); }
+    G.quad(c(-1, -1, y1), c(1, -1, y1), c(1, 1, y1), c(-1, 1, y1), [0, 1, 0], colTop || col); };
+  // extrusão de um perfil (w para trás, y para cima; cada ponto [w,y,suave,cor da face seguinte]) ao longo de um caminho [x,z,y]
+  G.extrude = (path, prof, caps = true) => { const np = path.length, nq = prof.length; const fr = path.map((p, i) => { const a = path[Math.max(0, i - 1)], b = path[Math.min(np - 1, i + 1)]; let tx = b[0] - a[0], tz = b[1] - a[1]; const L = Math.hypot(tx, tz) || 1; tx /= L; tz /= L; return [tx, tz, tz, -tx]; });
+    const en = []; for (let j = 0; j < nq; j++) { const a = prof[j], b = prof[(j + 1) % nq]; const dw = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dw, dy) || 1; en.push([dy / L, -dw / L]); }
+    const vn = j => { const k = (j - 1 + nq) % nq; if (prof[j][2]) { const s = [en[k][0] + en[j][0], en[k][1] + en[j][1]], L = Math.hypot(s[0], s[1]) || 1; return [s[0] / L, s[1] / L]; } return null; };
+    const W = (i, j) => { const p = path[i], f = fr[i], q = prof[j]; return [p[0] + f[2] * q[0], p[2] + q[1], p[1] + f[3] * q[0]]; };
+    const NW = (i, cs) => { const f = fr[i]; const L = Math.hypot(cs[0], cs[1]) || 1; return [f[2] * cs[0] / L, cs[1] / L, f[3] * cs[0] / L]; };
+    for (let i = 0; i + 1 < np; i++) for (let j = 0; j < nq; j++) { const j2 = (j + 1) % nq, col = prof[j][3]; const na = vn(j) || en[j], nb = vn(j2) || en[j];
+      const A = W(i, j), B = W(i + 1, j), Cc = W(i + 1, j2), Dd = W(i, j2); G.v(A, NW(i, na), col); G.v(B, NW(i + 1, na), col); G.v(Cc, NW(i + 1, nb), col); G.v(A, NW(i, na), col); G.v(Cc, NW(i + 1, nb), col); G.v(Dd, NW(i, nb), col); }
+    if (caps) { const tris = THREE.ShapeUtils.triangulateShape(prof.map(q => new THREE.Vector2(q[0], q[1])), []); for (const [ii, end] of [[0, -1], [np - 1, 1]]) { const f = fr[ii], n = [f[0] * end, 0, f[1] * end], col = prof[0][3]; for (const t of tris) G.tri(W(ii, t[0]), W(ii, t[1]), W(ii, t[2]), n, col); } } };
+  G.mesh = (mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(G.P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(G.N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(G.C, 3)); g.setAttribute('aA', new THREE.Float32BufferAttribute(G.A, 1)); g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.layers.enable(1); return m; };
+  return G;
+}
+const SKC = { con: [.66, .65, .62], conD: [.58, .57, .55], lime: [.70, .86, .06], steel: [.62, .64, .67], dark: [.10, .10, .10], green: [.11, .45, .23], greenD: [.08, .33, .17], red: [.62, .13, .12], wood: [.33, .22, .14], woodD: [.16, .11, .08], fibro: [.74, .73, .70], plant: [.20, .44, .14], pole: [.55, .57, .59] };
+
 function buildSkate() {
-  if (skateMesh) return; const T = META.tile, ti = Math.floor((SKATE.mid[0] - META.mx) / T), tj = Math.floor((SKATE.mid[1] - META.mz) / T); const t = tiles.get(ti + ',' + tj); if (!t) return;
-  const sh = new THREE.Shape(SKATE.poly.map(([x, z]) => new THREE.Vector2(x, z))); const g0 = new THREE.ShapeGeometry(sh); const p = g0.attributes.position, P = [];
-  const idx = g0.index ? g0.index.array : null; const get = i => [p.getX(i), p.getY(i)];
-  const tri = idx ? Array.from(idx) : [...Array(p.count).keys()];
-  for (const i of tri) { const [x, z] = get(i); P.push(x, tY(x, z) + .36, z); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeBoundingSphere();
-  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ side: THREE.DoubleSide, extensions: { derivatives: true }, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    uniforms: { tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: T }, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, ...SU },
-    vertexShader: `uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vW; varying float vD; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vW; varying float vD; ${FOGF} ${LIGHT} ${ROADN}
-void main(){ vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb; vec2 q=vW.xz; float A=max(fwidth(q.x),.003);
- float j=max(1.-smoothstep(.02,.02+A*1.5,abs(fract(q.x/3.)-.5)*3.-1.48),1.-smoothstep(.02,.02+A*1.5,abs(fract(q.y/3.)-.5)*3.-1.48));
- vec3 con=vec3(.70,.69,.66)*(.9+.12*nz(q*.4)+.05*nz(q*9.)); float l=dot(img,vec3(.3,.59,.11)); vec3 c=mix(con,con*(.55+.7*l),.75); c=mix(c,c*.72,j*.6);
- c*=mix(.58,1.06,shadowAt(vW,vec3(0,1,0))); c*=1.-.3*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }` }));
-  m.renderOrder = 1; scene.add(m); skateMesh = m; dirty = true;
+  if (skateGrp) return; const T = META.tile, ti = Math.floor((SKATE.mid[0] - META.mx) / T), tj = Math.floor((SKATE.mid[1] - META.mz) / T); const t = tiles.get(ti + ',' + tj); if (!t) { setTimeout(buildSkate, 1500); return; }
+  const grp = new THREE.Group(); const PL = skatePlane(), up = PL.n;
+  const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, extensions: { derivatives: true }, uniforms: { tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: T }, ...common(), wet: t.u.wet, ...SU }, vertexShader: skateVS, fragmentShader: skateFS });
+  // 1) bowls: malha fina seguindo o perfil (parede vertical no topo, transição curva, fundo); cor mais escura no fundo
+  // malha polar: anéis acompanham a borda (coping reto, parede vertical no topo); normais calculadas do próprio perfil
+  const NA = LOW ? 160 : 320, fstep = LOW ? .35 : .18;
+  for (const B of BOWLS) { const cx = (B.a[0] + B.b[0]) / 2, cz = (B.a[1] + B.b[1]) / 2; const r0 = [];
+    for (let i = 0; i < NA; i++) { const an = i / NA * Math.PI * 2, dx = Math.cos(an), dz = Math.sin(an); let r = 0; while (r < 30 && bowlS(B, cx + dx * r, cz + dz * r) > 0) r += .25; let lo = Math.max(0, r - .25), hi = r; for (let k = 0; k < 22; k++) { const m = (lo + hi) / 2; if (bowlS(B, cx + dx * m, cz + dz * m) > 0) lo = m; else hi = m; } r0.push(lo); }
+    const rmax = Math.max(...r0), D = [-.6, -.25, -.06, 0, .012, .03, .05, .07]; for (let d = .17; d < B.R + .2; d += .1) D.push(d); for (let d = B.R + .2 + fstep; d < rmax; d += fstep) D.push(d);
+    const Hh = (x, z) => bowlY(B, x, z), ep = .03; const P = [], Nn = [], C = [], A = [], I = []; const nr = D.length;
+    for (let k = 0; k < nr; k++) for (let i = 0; i < NA; i++) { const an = i / NA * Math.PI * 2, r = Math.max(r0[i] - D[k], .02), x = cx + Math.cos(an) * r, z = cz + Math.sin(an) * r, by = Hh(x, z);
+      P.push(x, PL(x, z) + by - (D[k] < 0 ? .004 : 0), z); let gx = (Hh(x + ep, z) - Hh(x - ep, z)) / (2 * ep), gz = (Hh(x, z + ep) - Hh(x, z - ep)) / (2 * ep); if (D[k] <= 0) { gx = 0; gz = 0; } gx -= up[0] / up[1]; gz -= up[2] / up[1]; const L = Math.hypot(gx, 1, gz); Nn.push(-gx / L, 1 / L, -gz / L);
+      const f = 1 - .17 * cl(-by / B.D, 0, 1); C.push(SKC.con[0] * f, SKC.con[1] * f, SKC.con[2] * f); A.push(0); }
+    for (let k = 0; k + 1 < nr; k++) for (let i = 0; i < NA; i++) { const i2 = (i + 1) % NA, a0 = k * NA + i, b0 = k * NA + i2, c0 = (k + 1) * NA + i2, d0 = (k + 1) * NA + i; I.push(a0, b0, c0, a0, c0, d0); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 1)); g.setIndex(I); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat); m.layers.enable(1); grp.add(m);
+    // coping de aço na borda e ralo no fundo
+    const rim = bowlRim(B, .035, LOW ? 120 : 220).map(([x, z]) => new THREE.Vector3(x, PL(x, z) - .036, z));
+    const tg = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), LOW ? 240 : 440, .038, 6, true); const nv = tg.attributes.position.count; tg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(nv).fill(0).flatMap(() => SKC.steel), 3)); tg.setAttribute('aA', new THREE.Float32BufferAttribute(new Float32Array(nv), 1));
+    const tm = new THREE.Mesh(tg, mat); tm.layers.enable(1); grp.add(tm);
+    const dr = B.shIn > 0 ? B.a : B.sh, dg = new THREE.CircleGeometry(.17, 16); dg.rotateX(-Math.PI / 2); dg.translate(dr[0], PL(dr[0], dr[1]) + bowlY(B, dr[0], dr[1]) + .012, dr[1]);
+    const dn = dg.attributes.position.count; dg.setAttribute('color', new THREE.Float32BufferAttribute(new Array(dn).fill(0).flatMap(() => [.16, .16, .15]), 3)); dg.setAttribute('aA', new THREE.Float32BufferAttribute(new Float32Array(dn), 1)); grp.add(new THREE.Mesh(dg, mat)); }
+  // 2) piso elevado (com furos dos bowls), mureta com faixa verde-limão no contorno
+  const G = skateGeo(); const sh = new THREE.Shape(SKATE.poly.map(([x, z]) => new THREE.Vector2(x, z)));
+  for (const B of BOWLS) sh.holes.push(new THREE.Path(bowlRim(B, -.12, 120).map(([x, z]) => new THREE.Vector2(x, z))));
+  { const g0 = new THREE.ShapeGeometry(sh), p = g0.attributes.position, idx = g0.index ? Array.from(g0.index.array) : [...Array(p.count).keys()]; for (const i of idx) { const x = p.getX(i), z = p.getY(i); G.v([x, PL(x, z), z], up, SKC.con, 1); } }
+  { const P = SKATE.poly, n = P.length; let A2 = 0; for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n]; A2 += a[0] * b[1] - b[0] * a[1]; } const sg = A2 > 0 ? 1 : -1;
+    for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); let ox = (b[1] - a[1]) / L * sg, oz = -(b[0] - a[0]) / L * sg; // ox,oz: para fora
+      const ya = PL(a[0], a[1]), yb = PL(b[0], b[1]), ga = tY(a[0], a[1]) - .35, gb = tY(b[0], b[1]) - .35, lt = .13;
+      G.quad([a[0], ga, a[1]], [b[0], gb, b[1]], [b[0], yb - lt, b[1]], [a[0], ya - lt, a[1]], [ox, 0, oz], SKC.con);
+      G.quad([a[0], ya - lt, a[1]], [b[0], yb - lt, b[1]], [b[0], yb, b[1]], [a[0], ya, a[1]], [ox, 0, oz], SKC.lime);
+      const iw = .2, ia = [a[0] - ox * iw, a[1] - oz * iw], ib = [b[0] - ox * iw, b[1] - oz * iw];
+      G.quad([a[0], ya + .004, a[1]], [b[0], yb + .004, b[1]], [ib[0], PL(ib[0], ib[1]) + .004, ib[1]], [ia[0], PL(ia[0], ia[1]) + .004, ia[1]], up, SKC.lime); } }
+  // 3) obstáculos de street (posições da foto aérea; medidas usuais de pista pública)
+  const e = [.543, .840], en = [.840, -.543], Y = (x, z) => PL(x, z);
+  const conP = (w0, w1, H, top) => [[w0, 0, 0, SKC.con], [w1, 0, 0, SKC.con], [w1, H, 0, top || SKC.con], [w0, H, 0, SKC.con]];
+  const ledge = (cx, cz, ux, uz, L, W, H) => { const yb = Y(cx, cz); G.box(cx, cz, ux, uz, L / 2, W / 2, yb - .02, yb + H, SKC.con, SKC.lime); };
+  ledge(-8.2, -109.8, .81, -.58, 5, .45, .45); ledge(-4.8, -121.8, .71, -.71, 5, .45, .45); ledge(14.6, -109.6, .985, -.17, 4, .45, .4);
+  const funbox = (cx, cz, ux, uz, hl, hw, run, H, rail) => { const yb = Y(cx, cz) - .02, vx = -uz, vz = ux; const pt = (a, b, r, y) => [cx + ux * (hl + r) * a + vx * (hw + r) * b, y, cz + uz * (hl + r) * a + vz * (hw + r) * b];
+    const tp = [pt(-1, -1, 0, yb + H), pt(1, -1, 0, yb + H), pt(1, 1, 0, yb + H), pt(-1, 1, 0, yb + H)], bt = [pt(-1, -1, run, yb), pt(1, -1, run, yb), pt(1, 1, run, yb), pt(-1, 1, run, yb)];
+    const ctr = [cx, yb, cz]; G.face([tp[0], tp[1], tp[2], tp[3]], SKC.con, ctr); for (let k = 0; k < 4; k++) { const k2 = (k + 1) % 4; G.face([bt[k], bt[k2], tp[k2], tp[k]], SKC.con, ctr); }
+    if (rail) { const y = yb + H + .32; for (const a of [-.8, .8]) G.box(cx + ux * hl * a, cz + uz * hl * a, ux, uz, .03, .03, yb + H, y, SKC.steel);
+      const hx = [0, 1, 2, 3, 4, 5].map(k => [Math.cos(k / 6 * 6.283) * .026, Math.sin(k / 6 * 6.283) * .026, 1, SKC.steel]);
+      G.extrude([[cx - ux * hl * .95, cz - uz * hl * .95, y], [cx + ux * hl * .95, cz + uz * hl * .95, y]], hx); } };
+  funbox(-2.2, -110.2, e[0], e[1], 1.6, 1.0, 1.5, .55, true); funbox(8.4, -109.2, e[0], e[1], .5, .5, 1.4, .6, false);
+  // banco (bank) comprido junto à borda sudoeste
+  { const path = []; for (let tt = 14; tt <= 30; tt += 2) { const x = -32.89 + e[0] * tt + en[0] * 3.3, z = -128.92 + e[1] * tt + en[1] * 3.3; path.push([x, z, Y(x, z) - .02]); }
+    const run = 2.2, dk = .8, H = 1.0; G.extrude(path.slice().reverse(), [[0, 0, 0, SKC.con], [run + dk, 0, 0, SKC.con], [run + dk, H, 0, SKC.con], [run, H, 0, SKC.con]]); }
+  // quarter curvo no lado noroeste, com coping de aço
+  { const c0 = [-7.5, -123.2], Rr = 11, R = 1.9, H = 1.3, dk = 1.2, wm = Math.sqrt(R * R - (R - H) * (R - H)); const path = []; for (let a = 150; a <= 215; a += 4) { const r = a * Math.PI / 180, x = c0[0] + Math.cos(r) * Rr, z = c0[1] + Math.sin(r) * Rr; path.push([x, z, Y(x, z) - .02]); }
+    const prof = [[0, 0, 0, SKC.con], [wm + dk, 0, 0, SKC.con], [wm + dk, H, 0, SKC.con], [wm, H, 0, SKC.con]]; for (let k = 9; k >= 1; k--) { const w = wm * k / 10; prof.push([w, R - Math.sqrt(R * R - w * w), 1, SKC.con]); }
+    G.extrude(path, prof); const cp = path.map(([x, z, y]) => { const dx = x - c0[0], dz = z - c0[1], L = Math.hypot(dx, dz); return [x + dx / L * (wm - .03), z + dz / L * (wm - .03), y + H - .03]; });
+    G.extrude(cp, [0, 1, 2, 3, 4, 5].map(k => [Math.cos(k / 6 * 6.283) * .038, Math.sin(k / 6 * 6.283) * .038, 1, SKC.steel])); }
+  // corrimão reto (flat bar) e postes de luz da praça
+  { const cx = -12, cz = -117, L = 6, y = Y(cx, cz) + .38; for (const a of [-.42, 0, .42]) G.box(cx + e[0] * L * a, cz + e[1] * L * a, e[0], e[1], .03, .03, Y(cx, cz) - .02, y, SKC.steel);
+    G.extrude([[cx - e[0] * L / 2, cz - e[1] * L / 2, y], [cx + e[0] * L / 2, cz + e[1] * L / 2, y]], [0, 1, 2, 3, 4, 5].map(k => [Math.cos(k / 6 * 6.283) * .025, Math.sin(k / 6 * 6.283) * .025, 1, SKC.steel])); }
+  for (const [x, z] of [[0, -138.5], [24, -112], [-10, -104], [-22.5, -126.5]]) { const yb = Y(x, z); G.box(x, z, 1, 0, .25, .25, yb - .02, yb + .5, SKC.conD); 
+    G.cyl(x, z, .1, yb + .5, yb + 9, SKC.pole);
+    for (const s of [-1, 1]) { G.box(x + s * .55, z, 1, 0, .55, .04, yb + 8.85, yb + 8.95, SKC.pole); G.box(x + s * 1.0, z, 1, 0, .32, .16, yb + 8.75, yb + 8.85, [.85, .86, .88]); } }
+  // bancos de concreto na calçada, ao lado da JamRock
+  for (const tt of [20, 23.5]) { const x = -32.89 + e[0] * tt - en[0] * 1.6, z = -128.92 + e[1] * tt - en[1] * 1.6, yb = tY(x, z); G.box(x, z, e[0], e[1], 1.0, .22, yb, yb + .45, SKC.con); }
+  grp.add(G.mesh(mat));
+  buildJamRock(grp, mat);
+  grp.userData.kind = 'b'; grp.userData.PL = PL; scene.add(grp); skateGrp = grp; dirty = true;
+}
+
+function jamSign() { // letreiro de tábuas vermelhas com "JAMROCK" em branco (como nas fotos)
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 236; const g = c.getContext('2d');
+  for (let k = 0; k < 5; k++) { const y = k * 47.2; const r = 168 + (k * 37 % 5) * 6; g.fillStyle = `rgb(${r},${34 + k % 2 * 6},${40 + k % 3 * 4})`; g.fillRect(0, y, 1024, 47.2);
+    for (let i = 0; i < 90; i++) { const x = (i * 977 + k * 331) % 1024, w = 30 + (i * 53) % 140; g.fillStyle = `rgba(${i % 3 ? 255 : 60},${i % 3 ? 210 : 20},${i % 3 ? 200 : 20},${.05 + (i % 4) * .02})`; g.fillRect(x, y + 4 + (i % 7) * 6, w, 2 + i % 3); }
+    g.fillStyle = 'rgba(40,6,8,.55)'; g.fillRect(0, y + 44, 1024, 3.2); }
+  g.fillStyle = 'rgba(30,5,6,.5)'; g.fillRect(0, 0, 1024, 7); g.fillRect(0, 229, 1024, 7);
+  g.font = '900 150px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const txt = 'JAMROCK'; let w = g.measureText(txt).width; const sx = Math.min(1, 900 / w);
+  g.save(); g.translate(512, 122); g.scale(sx * 1.02, 1.05); g.fillStyle = 'rgba(60,10,10,.45)'; g.fillText(txt, 4, 5); g.fillStyle = '#ebe7df'; g.fillText(txt, 0, 0);
+  g.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(150,140,130,${.15 + (i % 5) * .05})`; g.fillRect(((i * 613) % 1100) - 560, ((i * 197) % 160) - 80, 3 + i % 9, 1 + i % 3); } g.restore();
+  return c;
+}
+function jamFlag() { // bandeira vertical vermelha, texto branco de baixo para cima
+  const c = document.createElement('canvas'); c.width = 128; c.height = 512; const g = c.getContext('2d'); g.fillStyle = '#d22630';
+  g.beginPath(); g.moveTo(8, 506); g.lineTo(8, 70); g.quadraticCurveTo(14, 6, 74, 6); g.quadraticCurveTo(122, 30, 118, 150); g.lineTo(108, 506); g.closePath(); g.fill();
+  g.save(); g.translate(64, 330); g.rotate(-Math.PI / 2); g.fillStyle = '#f4f1ea'; g.font = '900 64px "Arial Black", Impact, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('JAMROCK', 0, 0); g.restore();
+  g.fillStyle = '#f4f1ea'; g.beginPath(); g.moveTo(50, 58); g.lineTo(64, 40); g.lineTo(78, 58); g.lineTo(70, 58); g.lineTo(64, 50); g.lineTo(58, 58); g.closePath(); g.fill();
+  return c;
+}
+function buildJamRock(grp, mat) {
+  const [fx, fz] = JAM.f0, [dx, dz] = JAM.d, nvx = dz, nvz = -dx; // n: para a pista
+  const W = (s, n, y) => [fx + dx * s + nvx * n, y, fz + dz * s + nvz * n];
+  let yb = 1e9; for (const [s, n] of [[0, 0], [JAM.L, 0], [0, -JAM.dep], [JAM.L, -JAM.dep], [JAM.L / 2, 0]]) { const p = W(s, n, 0); yb = Math.min(yb, tY(p[0], p[2])); } yb -= .02;
+  const G = skateGeo(), Hc = 2.59, D = JAM.dep, F = [nvx, 0, nvz], Bk = [-nvx, 0, -nvz], Sd = [dx, 0, dz];
+  // bloquetes na frente (até perto da mureta da pista)
+  for (let s = -1; s < 21; s += 1) for (let n = 0; n < 4; n += 1) { const q = [[s, n], [s + 1, n], [s + 1, n + 1], [s, n + 1]].map(([a, b]) => { const p = W(a, b, 0); p[1] = tY(p[0], p[2]) + .05; return p; }); if (q.some(p => inPolyP(SKATE.poly, p[0], p[2]))) continue; G.quad(q[0], q[3], q[2], q[1], [0, 1, 0], [1, 1, 1], 2); }
+  // containers: frente corrugada (nervuras de verdade), aberturas da porta e da janela
+  const openings = [[2.0, 6.4, 1.0, 2.05], [9.7, 11.6, .12, 2.2]]; const pitch = .28;
+  for (let s = 0; s < JAM.L - 1e-6; s += pitch) { const s1 = Math.min(s + pitch, JAM.L), q = pitch / 4, dn = -.035;
+    const parts = [[s, s + q, 0, 0], [s + q, s + 2 * q, 0, dn], [s + 2 * q, s + 3 * q, dn, dn], [s + 3 * q, s1, dn, 0]];
+    const sm = (s + s1) / 2; let ys = [[yb, yb + Hc]]; for (const [a, b, y0, y1] of openings) if (sm > a && sm < b) ys = [[yb, yb + y0], [yb + y1, yb + Hc]];
+    for (const [a, b0, na, nb] of parts) { const b = Math.min(b0, s1); if (b - a < 1e-4) continue; const ds = b - a, dd = nb - na, L = Math.hypot(ds, dd), ns = -dd / L, nf = ds / L; const nn = [dx * ns + nvx * nf, 0, dz * ns + nvz * nf];
+      for (const [y0, y1] of ys) if (y1 - y0 > .01) G.quad(W(a, na, y0), W(b, nb, y0), W(b, nb, y1), W(a, na, y1), nn, SKC.green); } }
+  for (const [a, b, y0, y1] of openings) { const bx = .45; G.quad(W(a, -bx, yb + y0), W(b, -bx, yb + y0), W(b, -bx, yb + y1), W(a, -bx, yb + y1), F, [.07, .06, .05]);
+    G.quad(W(a, 0, yb + y0), W(a, -bx, yb + y0), W(a, -bx, yb + y1), W(a, 0, yb + y1), Sd, SKC.woodD); G.quad(W(b, -bx, yb + y0), W(b, 0, yb + y0), W(b, 0, yb + y1), W(b, -bx, yb + y1), [-dx, 0, -dz], SKC.woodD);
+    G.quad(W(a, 0, yb + y1), W(b, 0, yb + y1), W(b, -bx, yb + y1), W(a, -bx, yb + y1), [0, -1, 0], SKC.woodD); G.quad(W(a, -bx, yb + y0), W(b, -bx, yb + y0), W(b, 0, yb + y0), W(a, 0, yb + y0), [0, 1, 0], y0 > .5 ? SKC.wood : SKC.woodD);
+    const fr = .07; for (const [p0, p1, q0, q1] of [[a - fr, a, y0, y1], [b, b + fr, y0, y1], [a - fr, b + fr, y1, y1 + fr]]) G.quad(W(p0, .01, yb + q0), W(p1, .01, yb + q0), W(p1, .01, yb + q1), W(p0, .01, yb + q1), F, SKC.dark); }
+  G.quad(W(0, -D, yb), W(JAM.L, -D, yb), W(JAM.L, -D, yb + Hc), W(0, -D, yb + Hc), Bk, SKC.greenD); G.quad(W(0, 0, yb + Hc), W(JAM.L, 0, yb + Hc), W(JAM.L, -D, yb + Hc), W(0, -D, yb + Hc), [0, 1, 0], [.36, .40, .36]);
+  G.quad(W(0, -D, yb), W(0, 0, yb), W(0, 0, yb + Hc), W(0, -D, yb + Hc), [-dx, 0, -dz], SKC.greenD); G.quad(W(JAM.L, 0, yb), W(JAM.L, -D, yb), W(JAM.L, -D, yb + Hc), W(JAM.L, 0, yb + Hc), Sd, SKC.greenD);
+  for (const s of [7.6, 13.75]) { const p = W(s, .06, 0); G.box(p[0], p[2], dx, dz, .1, .1, yb, yb + Hc + .05, SKC.woodD); } // postes de madeira escura entre os containers
+  // telhado de fibrocimento ondulado sobre o trecho do balcão (norte)
+  { const s0 = -.2, s1 = 7.7, n0 = -D - .1, n1 = 1.25, y0 = yb + Hc + .32, y1 = yb + Hc + .12, st = .09; for (let s = s0; s < s1 - 1e-6; s += st) { const sa = s, sb = Math.min(s + st, s1), wa = .03 * Math.sin(sa / .18 * Math.PI), wb = .03 * Math.sin(sb / .18 * Math.PI);
+      const sl = -(wb - wa) / (sb - sa), nn = [dx * sl, 1, dz * sl], L = Math.hypot(...nn); G.quad(W(sa, n0, y0 + wa), W(sa, n1, y1 + wa), W(sb, n1, y1 + wb), W(sb, n0, y0 + wb), nn.map(v => v / L), SKC.fibro); }
+    for (const s of [.3, 7.3]) { const p = W(s, 1.15, 0); G.box(p[0], p[2], dx, dz, .06, .06, yb, y1, SKC.woodD); } }
+  // deque de paletes na porta, bancos e mesas vermelhas de piquenique, plantas
+  { const p = W(10.65, .7, 0); G.box(p[0], p[2], dx, dz, 2.6, .65, yb, yb + .14, SKC.wood); }
+  const picnic = (s, n, rot) => { const ca = Math.cos(rot), sa = Math.sin(rot), ux = dx * ca + nvx * sa, uz = dz * ca + nvz * sa, vx = -uz, vz = ux; const p = W(s, n, 0), y = tY(p[0], p[2]) + .05;
+    G.box(p[0], p[2], ux, uz, .9, .38, y + .7, y + .76, SKC.red); for (const o of [-.62, .62]) G.box(p[0] + vx * o, p[2] + vz * o, ux, uz, .9, .13, y + .41, y + .46, SKC.red);
+    for (const a of [-.7, .7]) G.box(p[0] + ux * a, p[2] + uz * a, ux, uz, .05, .72, y, y + .1, SKC.woodD), G.box(p[0] + ux * a, p[2] + uz * a, ux, uz, .05, .05, y, y + .7, SKC.woodD); };
+  picnic(3.6, 2.5, .12); picnic(15.6, 2.6, -.1); picnic(18.0, 2.9, .25);
+  // plantas de folha grande (como as das fotos), ao lado da porta e do balcão
+  const clump = (s0, n0) => { const p = W(s0, n0, 0), y0 = yb + .04; for (let k = 0; k < 8; k++) { const th = k / 8 * 6.283 + s0 * 1.7, ux = Math.cos(th), uz = Math.sin(th), vx = -uz, vz = ux, hg = .5 + (k * 37 % 5) * .13, L = .5 + (k % 3) * .12, Wd = .42 + (k % 2) * .08;
+      G.box(p[0] + ux * .07, p[2] + uz * .07, ux, uz, .025, .018, y0, y0 + hg, [.30, .50, .16]); const bx = p[0] + ux * .1, bz = p[2] + uz * .1, by = y0 + hg, col = k % 2 ? SKC.plant : [.16, .38, .11];
+      const tip = [bx + ux * L, by - .12 - (k % 3) * .05, bz + uz * L], l1 = [bx + ux * L * .4 + vx * Wd / 2, by + .06, bz + uz * L * .4 + vz * Wd / 2], r1 = [bx + ux * L * .4 - vx * Wd / 2, by + .06, bz + uz * L * .4 - vz * Wd / 2], ctr = [bx, by - 2, bz];
+      G.face([[bx, by, bz], l1, tip], col, ctr); G.face([[bx, by, bz], tip, r1], col, ctr); } };
+  clump(7.0, .5); clump(14.3, .55); clump(1.0, 1.3);
+  // balcão da janela
+  { const p = W(4.2, .22, 0); G.box(p[0], p[2], dx, dz, 2.3, .22, yb + .98, yb + 1.04, SKC.wood); }
+  grp.add(G.mesh(mat));
+  // letreiro (com tábua de fundo) e luminárias; bandeira
+  const tmat = tex => new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { map: { value: tex }, ...common(), ...SU }, vertexShader: skateTexVS, fragmentShader: skateTexFS });
+  const plane = (s0, s1, n, y0, y1, tex) => { const g = new THREE.BufferGeometry(), a = W(s1, n, y0), b = W(s0, n, y0), c = W(s0, n, y1), d = W(s1, n, y1); g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(6).fill(0).flatMap(() => F), 3)); const m = new THREE.Mesh(g, tmat(tex)); m.layers.enable(1); return m; };
+  const st = new THREE.CanvasTexture(jamSign()); st.anisotropy = Math.min(8, R.capabilities.getMaxAnisotropy()); st.minFilter = THREE.LinearMipMapLinearFilter;
+  const sy0 = yb + Hc - .12, sy1 = sy0 + 1.45; grp.add(plane(7.5, 13.8, .1, sy0, sy1, st));
+  const G2 = skateGeo(); { const p = W(10.65, .02, 0); G2.box(p[0], p[2], dx, dz, 3.17, .06, sy0 - .03, sy1 + .03, [.30, .07, .07]); }
+  for (const s of [8.8, 12.5]) { const p = W(s, -.05, 0), q = W(s, .45, 0); G2.box(p[0], p[2], dx, dz, .025, .025, sy1, sy1 + .75, SKC.dark); G2.box((p[0] + q[0]) / 2, (p[2] + q[2]) / 2, nvx, nvz, .27, .025, sy1 + .72, sy1 + .76, SKC.dark); G2.box(q[0], q[2], dx, dz, .16, .09, sy1 + .62, sy1 + .74, [.2, .2, .2]); }
+  { const p = W(18.6, 1.5, 0), y = tY(p[0], p[2]); G2.cyl(p[0], p[2], .022, y, y + 3.6, [.85, .85, .85], 6); }
+  grp.add(G2.mesh(mat));
+  const ft = new THREE.CanvasTexture(jamFlag()); const fp = W(18.6, 1.5, 0), fy = tY(fp[0], fp[2]); grp.add(plane(18.6, 19.35, 1.5, fy + .35, fy + 3.55, ft));
 }
 
 /* ---------- marcos da cidade: Igreja Matriz Santo Inácio de Loyola (planta do OpenStreetMap; torre central de 65,6 m, duas torres menores e relógio) ---------- */
@@ -1078,7 +1286,7 @@ async function buildBlock(buf) {
     const P = []; for (let k = 0; k < nv; k++) { P.push([cx + dv.getInt16(o, true) / 10, cz + dv.getInt16(o + 2, true) / 10]); o += 4; }
     let RQ = null; if (fl & 3) { RQ = []; for (let k = 0; k < 4; k++) { RQ.push([cx + dv.getInt16(o, true) / 10, cz + dv.getInt16(o + 2, true) / 10]); o += 4; } }
     let A2 = 0; for (let k = 0; k < nv; k++) { const p = P[k], r = P[(k + 1) % nv]; A2 += p[0] * r[1] - r[0] * p[1]; } const area = Math.abs(A2) / 2;
-    if (area < minA) continue; if (inMatriz(cx, cz)) continue;
+    if (area < minA) continue; if (inMatriz(cx, cz) || skateBusy(cx, cz)) continue;
     let base = 1e9; for (const p of P) base = Math.min(base, hAt(p[0], p[1]), tY(p[0], p[1])); base -= .2;
     const pitched = (fl & 3) !== 0; let rise = 0;
     if (pitched) { const e1 = Math.hypot(RQ[1][0] - RQ[0][0], RQ[1][1] - RQ[0][1]), e2 = Math.hypot(RQ[2][0] - RQ[1][0], RQ[2][1] - RQ[1][1]); rise = Math.min(H * .42, .3 * Math.min(e1, e2)); }
@@ -1132,7 +1340,7 @@ async function buildBlock(buf) {
   if (nt) {
     const per = new Map();
     for (let k = 0; k < nt; k++) { const x = ox + dv.getUint16(o, true) / 10, z = oz + dv.getUint16(o + 2, true) / 10, r = dv.getUint8(o + 4) / 10, cr = dv.getUint8(o + 5), cg = dv.getUint8(o + 6), cb = dv.getUint8(o + 7); o += 8;
-      const kk = tkey(x, z); let a = per.get(kk); if (!a) { a = []; per.set(kk, a); } a.push([x, z, r, cr, cg, cb]); }
+      if (skateBusy(x, z)) continue; const kk = tkey(x, z); let a = per.get(kk); if (!a) { a = []; per.set(kk, a); } a.push([x, z, r, cr, cg, cb]); }
     const M4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
     for (const [kk, arr] of per) {
       const n = arr.length, ic = new THREE.InstancedMesh(CROWN, treeMatC, n), it = new THREE.InstancedMesh(TRUNK, treeMatT, n);
@@ -1436,7 +1644,7 @@ function streetStep(dt) {
   else if (s.walk) { const w = s.walk, dx = w.x - s.x, dz = w.z - s.z, L = Math.hypot(dx, dz); const want = Math.atan2(dx, -dz); if (L > 2 && !w.free) { let dy = want - s.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); s.yaw += dy * Math.min(1, dt * 5); }
     const stp = Math.min(L, dt * 11); if (L > .05) { s.x += dx / L * stp; s.z += dz / L * stp; } if (L < .3) { s.e = w.e; s.d = w.d; s.walk = null; } }
   else if (s.e == null && ROADS) { s.idle = (s.idle || 0) + dt; if (s.idle > .35) { const sn = snapRoad(s.x, s.z); if (sn) { const p = ptAt(sn.e, sn.d); if (Math.hypot(p[0] - s.x, p[1] - s.z) < 25) { s.e = sn.e; s.d = sn.d; } } s.idle = -1e9; } }
-  const g = hAt(s.x, s.z); const wy = level >= thrAt(s.x, s.z) ? g + Math.max(0, level - relAt(s.x, s.z)) : g; const y = Math.max(g, wy) + 1.7;
+  const g = hAt(s.x, s.z); const wy = level >= thrAt(s.x, s.z) ? g + Math.max(0, level - relAt(s.x, s.z)) : g; let y = Math.max(g, wy) + 1.7; if (skateGrp && inPolyP(SKATE.poly, s.x, s.z)) { let by = 0; for (const B of BOWLS) by = Math.min(by, bowlY(B, s.x, s.z)); y = Math.max(level >= thrAt(s.x, s.z) ? wy + 1.7 : -1e9, skateGrp.userData.PL(s.x, s.z) + by + 1.65); }
   cam.position.set(s.x, y, s.z); const cp = Math.cos(s.pitch); ctl.target.set(s.x + Math.sin(s.yaw) * cp * 10, y + Math.sin(s.pitch) * 10, s.z - Math.cos(s.yaw) * cp * 10); cam.up.set(0, 1, 0); cam.lookAt(ctl.target);
   cam.near = .3; cam.far = 9000; cam.updateProjectionMatrix();
 }
@@ -1649,6 +1857,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ SU, get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
