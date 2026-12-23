@@ -302,7 +302,23 @@ const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying
 void main(){ vUv=rect.xy+loc*rect.zw; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
 const terrFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT} ${BOWLGL}
 float th(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float tn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(th(i),th(i+vec2(1,0)),f.x),mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x),f.y);}
-void main(){ if(inBowl(vW.xz)) discard; vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9; vec3 bl=(texture2D(tex,vUv+vec2(du.x,0.)).rgb+texture2D(tex,vUv-vec2(du.x,0.)).rgb+texture2D(tex,vUv+vec2(0.,du.y)).rgb+texture2D(tex,vUv-vec2(0.,du.y)).rgb)*.25; c=clamp(c+(c-bl)*.55,0.,1.); c=pow(c,vec3(.9))*1.03; c=.05+c*.95; float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(mod(vW.xz,1000.)*2.3)*.6+tn(mod(vW.xz,1000.)*7.1)*.4; c*=mix(1.,.86+.28*n,near); c=mix(c,c*1.3+.035,near*.55); } vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+void main(){ if(inBowl(vW.xz)) discard; vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9;
+ vec3 px=texture2D(tex,vUv+vec2(du.x,0.)).rgb, mx=texture2D(tex,vUv-vec2(du.x,0.)).rgb, py=texture2D(tex,vUv+vec2(0.,du.y)).rgb, my=texture2D(tex,vUv-vec2(0.,du.y)).rgb;
+ vec3 bl=(px+mx+py+my)*.25; c=clamp(c+(c-bl)*.6,0.,1.);
+#ifndef TLOW
+ { vec2 d3=du*3.2; vec3 bw=(texture2D(tex,vUv+vec2(d3.x,d3.y)).rgb+texture2D(tex,vUv-vec2(d3.x,d3.y)).rgb+texture2D(tex,vUv+vec2(d3.x,-d3.y)).rgb+texture2D(tex,vUv+vec2(-d3.x,d3.y)).rgb)*.25; c=clamp(c+(c-bw)*.28,0.,1.); } // contraste local (clareza)
+#endif
+ c=pow(c,vec3(.9))*1.03; c=.05+c*.95;
+ // relevo aparente: o brilho da foto vira um leve relevo iluminado pelo sol (copas, telhados, canteiros)
+ float lx=dot(px-mx,vec3(.3,.59,.11)), lz=dot(py-my,vec3(.3,.59,.11)); float rel=clamp(-(lx*sun.x+lz*sun.z)*3.2,-.22,.22)*smoothstep(1200.,200.,vD); c*=1.+rel;
+ // textura fina do chão conforme o que a foto mostra: grama/mato, terra, asfalto/concreto (some aos poucos com a distância, sem serrilhar)
+ vec2 w=mod(vW.xz,2000.); float mxc=max(c.r,max(c.g,c.b)), mnc=min(c.r,min(c.g,c.b)), sat=(mxc-mnc)/max(mxc,.01);
+ float veg=smoothstep(.0,.05,c.g-max(c.r,c.b)*.98)*smoothstep(.06,.16,sat), soil=smoothstep(.02,.08,c.r-c.g)*smoothstep(.1,.25,sat)*(1.-veg), gray=(1.-smoothstep(.08,.16,sat))*(1.-veg);
+ float f1=fwidth(w.x); float a1=1.-smoothstep(.08,.35,f1*1.6), a2=1.-smoothstep(.08,.35,f1*5.), a3=1.-smoothstep(.08,.35,f1*15.);
+ float nv=(tn(w*1.6)-.5)*a1*.55+(tn(w*5.)-.5)*a2*.8+(tn(w*15.)-.5)*a3*.7; float ns=(th(floor(w*12.))-.5)*a3*.9+(tn(w*3.)-.5)*a2*.5; float ng=(th(floor(w*20.))-.5)*a3*.5+(tn(w*.7)-.5)*a1*.4;
+ c*=1.+veg*nv*.48+soil*ns*.38+gray*ng*.15;
+ float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(w*2.3)*.6+tn(w*7.1)*.4; c*=mix(1.,.9+.2*n,near); c=mix(c,c*1.22+.03,near*.5); }
+ vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
 const roofVS = `attribute float aP; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW;
 void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec2 l=(w.xz-org)/T; vUv=rect.xy+l*rect.zw; vN=normal; vP=aP; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
 const roofFS = `uniform sampler2D tex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF} ${LIGHT}
@@ -569,7 +585,7 @@ function buildTiles() {
     const idx = []; for (let b = 0; b < NV - 1; b++) for (let a = 0; a < NV - 1; a++) { const p = b * NV + a; idx.push(p, p + NV, p + 1, p + 1, p + NV, p + NV + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('loc', new THREE.BufferAttribute(loc, 2)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
     const u = { ...common(), tex: { value: farTex }, rect: { value: farRect(tx, tz) } };
-    const m = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: terrVS, fragmentShader: terrFS, uniforms: { ...u, ...SU } });
+    const m = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: terrVS, fragmentShader: (LOW ? "#define TLOW\n" : "") + terrFS, uniforms: { ...u, ...SU } });
     const mesh = new THREE.Mesh(g, m); scene.add(mesh);
     const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: LIVE_IMG || (i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3]), water: null };
     tiles.set(i + ',' + j, t); buildWater(t);
