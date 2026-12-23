@@ -189,7 +189,7 @@ const html = `
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
-<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Mapa desenhado: © colaboradores do OpenStreetMap, Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Mapa desenhado e detalhes das ruas (mão única, faixas, calçamento, faixas de pedestre, semáforos, paradas): © colaboradores do OpenStreetMap (ODbL), Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
 `;
 
 let built = false, active = false;
@@ -345,7 +345,10 @@ void main(){
     float mull=1.-bx(vec2(fract(lu/2.)*2.,v),vec2(.04,0.),vec2(1.96,9.),aa); vec3 frm=t>.6?vec3(.18,.18,.19):vec3(.75,.76,.76);
     c=mix(c,mix(vit,frm,mull*(1.-lod)),inU);
     float sg=bx(vec2(lu,v),vec2(.3,3.2),vec2(uw-.3,4.0),aa); vec3 scol=signc(h(vec2(uid,ci+7.)));
-    float letters=step(.55,vn(vec2(lu*2.6,v*6.)))*bx(vec2(lu,v),vec2(1.,3.38),vec2(uw-1.,3.82),aa);
+    float tw=.2,tg=.07,tx=lu-1.1; float li=floor(tx/(tw+tg)), lx=fract(tx/(tw+tg))*(tw+tg); float ty=v-3.42;
+    float gl=bx(vec2(lx,ty),vec2(0.,0.),vec2(tw,.36),aa); float hole=bx(vec2(lx,ty),vec2(.055,.08),vec2(tw-.055,.28),aa)*step(.35,h(vec2(li,uid+9.)));
+    float bar=bx(vec2(lx,ty),vec2(.055,.15),vec2(tw+.01,.21),aa)*step(.65,h(vec2(li,uid+3.))); float cut=bx(vec2(lx,ty),vec2(-.01,.08),vec2(.055,.28),aa)*step(.8,h(vec2(li,uid+4.)));
+    float letters=clamp(gl-hole-bar-cut,0.,1.)*step(.17,h(vec2(li,uid+5.)))*bx(vec2(lu,v),vec2(1.,3.3),vec2(uw-1.,3.9),aa);
     vec3 sgl=mix(scol,dot(scol,vec3(.33))>.5?vec3(.12):vec3(.97),letters*(1.-lod));
     c=mix(c,sgl,sg*step(.35,t));
     if(t>.82){ float aw=bx(vec2(lu,v),vec2(.2,2.75),vec2(uw-.2,3.2),aa); vec3 ac=signc(h(vec2(uid,9.)))*(.8+.2*step(.5,fract(lu*1.4))); c=mix(c,ac,aw); occ*=1.-.25*bx(vec2(lu,v),vec2(.2,2.2),vec2(uw-.2,2.75),.3); }
@@ -614,30 +617,38 @@ function updateLOD(force) {
 
 
 /* ---------- ruas: asfalto, faixas e meio-fio vistos de perto (sobre a foto aérea real) ---------- */
-const roadVS = `attribute vec4 aR; attribute float aL; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW;
-void main(){ vR=aR; vL=aL; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const roadVS = `attribute vec4 aR; attribute float aL; attribute vec3 aO; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO;
+void main(){ vR=aR; vL=aL; vO=aO; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vUv=rect.xy+((w.xz-org)/T)*rect.zw; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
 const ROADN = `float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
 float ln(float x,float c,float w,float a){ return 1.-smoothstep(w*.5-a,w*.5+a,abs(x-c)); }`;
 // pista: asfalto, faixas pintadas (sem serrilhado), sarjeta e faixas de pedestres nas esquinas
-const roadFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; ${FOGF} ${ROADN} ${LIGHT}
+const roadFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float osm; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; ${FOGF} ${ROADN} ${LIGHT}
 void main(){ float fade=smoothstep(1300.,450.,vD); if(fade<.01) discard;
  float kind=floor(vR.z+.5), halfW=vR.w>0.?abs(vR.w):3.; float ac=vR.x*halfW, al=vR.y; float A=max(fwidth(ac),.003)*.8, B=max(fwidth(al),.003)*.8;
  vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb; float g=dot(img,vec3(.3,.59,.11));
  float near=smoothstep(520.,90.,vD); float det=1.-smoothstep(.04,.25,A);
  vec2 p=vW.xz; float ag=nz(p*14.)*.5+nz(p*41.)*.5; float big=nz(p*.12); float patch_=step(.83,nz(floor(p/3.)*.71+vec2(kind)));
+ float ow=floor(vO.x+.5), lnN=floor(vO.y+.5), sf=floor(vO.z+.5);
  vec3 asf=vec3(.255,.258,.262)*(.86+.2*big)*(1.+(ag-.5)*.22*det); asf*=1.-.12*patch_;
+ if(sf>.5&&sf<1.5){ // paralelepípedo de basalto
+  vec2 q=vec2(al/.2,ac/.15); q.x+=step(1.,mod(floor(q.y),2.))*.5; vec2 f=abs(fract(q)-.5); float jn=smoothstep(.36,.47,max(f.x*1.05,f.y));
+  vec3 st=vec3(.34,.33,.32)*(.78+.42*hh(floor(q)))*(.9+.14*big); asf=mix(st,vec3(.25,.23,.2),jn*det*.85); asf=mix(vec3(.31,.3,.29)*(.9+.14*big),asf,det); }
+ else if(sf>1.5){ asf=vec3(.47,.38,.29)*(.8+.25*big)*(1.+(ag-.5)*.35*det); }
  float lane=halfW>4.2?halfW*.5:halfW*.5; float trk=ln(abs(ac),lane-.85,.5,.25)+ln(abs(ac),lane+.85,.5,.25); asf*=1.-.07*trk*near; asf*=1.+.06*ln(abs(ac),lane,.9,.3)*near;
  asf*=1.-.32*wet; 
  vec3 c=mix(mix(img,vec3(g),.45)*.85, asf, mix(kind>=30.?.55:.32, .93, near));
- float gut=smoothstep(halfW-.55,halfW-.2,abs(ac)); c=mix(c,c*.78+vec3(.04),gut*near);
+ float gut=smoothstep(halfW-.55,halfW-.2,abs(ac))*step(sf,1.5); c=mix(c,c*.78+vec3(.04),gut*near);
  float mk=0.; vec3 mc=vec3(.93,.93,.9); float wear=.72+.28*nz(p*3.);
- if(kind>=40.){ float y=max(ln(ac,.16,.12,A),ln(ac,-.16,.12,A)); if(y>0.){ mk=y; mc=vec3(.93,.74,.16); } if(kind>=45.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
- else if(kind>=30.&&halfW>=3.4){ mk=ln(ac,0.,.12,A)*(1.-smoothstep(.45-B*.1,.45+B*.1,fract(al/7.))); }
- if(kind>=30.&&kind<70.&&vL>30.){ float e=min(al,vL-al); float zb=step(2.5,e)*step(e,6.)*step(abs(ac),halfW-.5); float st=1.-smoothstep(.45-A,.45+A,abs(fract(ac/1.0)-.5)*2.); if(zb>.5){ mk=max(mk,st); mc=vec3(.94,.94,.92); } }
+ float dash=1.-smoothstep(.45-B*.1,.45+B*.1,fract(al/7.));
+ if(sf>.5){ }
+ else if(ow>.5||ow<-.5){ float nl=max(lnN,halfW>=4.4?2.:1.); for(int i=1;i<4;i++){ if(float(i)<nl) mk=max(mk,ln(ac,-halfW+2.*halfW*float(i)/nl,.12,A)*dash); } if(kind>=40.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
+ else if(kind>=40.||lnN>=2.){ float y=max(ln(ac,.16,.12,A),ln(ac,-.16,.12,A)); if(y>0.){ mk=y; mc=vec3(.93,.74,.16); } if(lnN>=4.){ mk=max(mk,ln(abs(ac),halfW*.5,.12,A)*dash); } if(kind>=45.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
+ else if(kind>=30.&&halfW>=3.4&&osm<.5){ mk=ln(ac,0.,.12,A)*dash; }
+ if(osm<.5&&kind>=30.&&kind<70.&&vL>30.){ float e=min(al,vL-al); float zb=step(2.5,e)*step(e,6.)*step(abs(ac),halfW-.5); float st=1.-smoothstep(.45-A,.45+A,abs(fract(ac/1.0)-.5)*2.); if(zb>.5){ mk=max(mk,st); mc=vec3(.94,.94,.92); } }
  c=mix(c,mc,mk*wear*near*mix(.55,.92,det)); c*=mix(.56,1.08,shadowAt(vW,vec3(0,1,0)));
  gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),fade*(1.-smoothstep(halfW-.02,halfW+.04,abs(ac)))); }`;
 // calçada: piso intertravado/ladrilho, meio-fio claro e sombra junto à pista
-const walkFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; ${FOGF} ${ROADN} ${LIGHT}
+const walkFS = `uniform sampler2D tex; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float osm; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; ${FOGF} ${ROADN} ${LIGHT}
 void main(){ float fade=smoothstep(900.,300.,vD); if(fade<.01) discard;
  float x=vR.x, al=vR.y, sw=vR.w; float A=max(fwidth(x),.003)*.8; float near=smoothstep(380.,60.,vD); float det=1.-smoothstep(.03,.18,A);
  vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb;
@@ -667,25 +678,25 @@ function roadsNear() {
   if (!roadBusy && roadQueue.length) buildRoadTile(roadQueue.shift());
 }
 async function buildRoadTile(t) {
-  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], al = [], idx = [], wpos = [], war = [], wal = [], widx = []; let n = 0, wn = 0, t0 = performance.now();
+  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], al = [], ao = [], idx = [], wpos = [], war = [], wal = [], wao = [], widx = []; let n = 0, wn = 0, t0 = performance.now();
   for (const ei of list) {
     if (performance.now() - t0 > 8) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
     const e = ROADS.edges[ei], hw = RW(e[3]), g = e[6], P = []; for (let i = 0; i < g.length; i += 2) P.push([g[i], g[i + 1]]);
     const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(L / 8); for (let s = 1; s <= m; s++) Q.push([a[0] + (b[0] - a[0]) * s / m, a[1] + (b[1] - a[1]) * s / m]); }
     let along = 0; const base = n; let tot = 0; for (let i = 1; i < Q.length; i++) tot += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
-    const sw = e[3] >= 25 && e[3] < 70 ? (e[3] >= 40 ? 3 : 2.3) : 0;
+    const oi = ROADS._osm && ROADS._osm.get(ei) || [0, 0, -1]; const sw = e[3] >= 25 && e[3] < 70 && oi[2] !== 2 ? (e[3] >= 40 ? 3 : 2.3) : 0;
     for (let i = 0; i < Q.length; i++) { const a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; if (i) along += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
-      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); al.push(tot); n++; }
+      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); al.push(tot); ao.push(oi[0], oi[1], oi[2]); n++; }
       const inT = i && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) >= 0 && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) < META.tile && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) >= 0 && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) < META.tile;
       if (inT) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); }
-      if (sw) { for (const sg of [-1, 1]) for (const [ww, xx] of [[hw, 0], [hw + sw, sw]]) { const x = Q[i][0] - dz * ww * sg, z = Q[i][1] + dx * ww * sg; wpos.push(x, tY(x, z) + .33, z); war.push(xx, along, ei, sw); wal.push(tot); wn++; }
+      if (sw) { for (const sg of [-1, 1]) for (const [ww, xx] of [[hw, 0], [hw + sw, sw]]) { const x = Q[i][0] - dz * ww * sg, z = Q[i][1] + dx * ww * sg; wpos.push(x, tY(x, z) + .33, z); war.push(xx, along, ei, sw); wal.push(tot); wao.push(0, 0, 0); wn++; }
         if (inT) { for (let s2 = 0; s2 < 2; s2++) { const q = wn - 4 + s2 * 2, p0 = q - 4; widx.push(p0, p0 + 1, q, p0 + 1, q + 1, q); } } } }
   }
-  if (n) { const U = { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU };
-    const mk = (P, AR, AL, I, fs, ro) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(AR, 4)); gg.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); gg.setIndex(I); gg.computeBoundingSphere();
+  if (n) { const U = { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, osm: { value: ROADS._pts ? 1 : 0 }, ...SU };
+    const mk = (P, AR, AL, AO, I, fs, ro) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(AR, 4)); gg.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); gg.setAttribute('aO', new THREE.Float32BufferAttribute(AO, 3)); gg.setIndex(I); gg.computeBoundingSphere();
       const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: roadVS, fragmentShader: fs, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: U });
       const m = new THREE.Mesh(gg, mat); m.renderOrder = ro; return m; };
-    const m = mk(pos, ar, al, idx, roadFS, 2); if (wn) m.add(mk(wpos, war, wal, widx, walkFS, 1)); scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
+    const m = mk(pos, ar, al, ao, idx, roadFS, 2); if (wn) m.add(mk(wpos, war, wal, wao, widx, walkFS, 1)); const zb = zebraMesh(t, U); if (zb) m.add(zb); scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
   roadBusy = false;
 }
 
@@ -753,6 +764,29 @@ function initSky() {
   sky = new THREE.Mesh(g, m); sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
 }
 
+
+// faixas de pedestre nos lugares reais (OpenStreetMap)
+const zebraFS = `uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec4 vR; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT} ${ROADN}
+void main(){ float fade=smoothstep(900.,250.,vD); if(fade<.01) discard; float x=vR.x, y=vR.y; float A=max(fwidth(x),.003)*.8;
+ float st=1.-smoothstep(.25-A,.25+A,abs(fract(x/1.0)-.5)); float wear=.7+.3*nz(vW.xz*2.5); float edge=1.-smoothstep(1.55-A,1.6+A,abs(y));
+ vec3 c=vec3(.93,.93,.9)*mix(.56,1.08,shadowAt(vW,vec3(0,1,0))); c*=1.-.25*wet; float a=st*wear*edge*fade; if(a<.02) discard;
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),a); }`;
+function zebraMesh(t, U) {
+  if (!ROADS._pts) return null; const P = [], A = [], AL = [], AO = [], I = []; let n = 0;
+  for (const [x, z, ei, d] of ROADS._pts.cx) { if (x < t.tx || x >= t.tx + META.tile || z < t.tz || z >= t.tz + META.tile) continue;
+    const e = ROADS.edges[ei], hw = RW(e[3]); if (hw < 2.4) continue; const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    const W = hw - .3; for (const [u, v] of [[-W, -1.7], [W, -1.7], [-W, 1.7], [W, 1.7]]) { const px = x - dz * u + dx * v, pz = z + dx * u + dz * v; P.push(px, tY(px, pz) + .37, pz); A.push(u, v, 0, hw); AL.push(0); AO.push(0, 0, 0); }
+    I.push(n, n + 1, n + 2, n + 1, n + 3, n + 2); n += 4; }
+  if (!n) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aR', new THREE.Float32BufferAttribute(A, 4)); g.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); g.setAttribute('aO', new THREE.Float32BufferAttribute(AO, 3)); g.setIndex(I); g.computeBoundingSphere();
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: roadVS, fragmentShader: zebraFS, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, uniforms: U })); m.renderOrder = 3; return m;
+}
+function mergeCol(list) { // [[geometria, [r,g,b]], ...] -> uma geometria com cor por vértice
+  let n = 0; const G = list.map(([g, c]) => { const q = g.toNonIndexed(); n += q.attributes.position.count; return [q, c]; });
+  const P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3); let o = 0;
+  for (const [g, c] of G) { P.set(g.attributes.position.array, o * 3); N.set(g.attributes.normal.array, o * 3); for (let i = 0; i < g.attributes.position.count; i++) C.set(c, (o + i) * 3); o += g.attributes.position.count; }
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.BufferAttribute(P, 3)); m.setAttribute('normal', new THREE.BufferAttribute(N, 3)); m.setAttribute('color', new THREE.BufferAttribute(C, 3)); return m;
+}
+
 /* ---------- carros: estacionados junto ao meio-fio e andando nas vias principais ---------- */
 const carVS = `varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD;
 void main(){ vL=position; vNl=normal; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
@@ -805,6 +839,13 @@ function initCars() {
     return { body, wh, mat, k, list: [] }; }), at: null, mov: [], MAXM };
   const pl = [new THREE.CylinderGeometry(.07, .11, 8, 6).translate(0, 4, 0), new THREE.BoxGeometry(1.7, .09, .09).translate(.8, 7.9, 0), new THREE.BoxGeometry(.55, .14, .26).translate(1.6, 7.82, 0)];
   CARS.poles = new THREE.InstancedMesh(mergeGeo(pl), new THREE.MeshLambertMaterial({ color: 0x8a8d90 }), LOW ? 300 : 900); CARS.poles.count = 0; CARS.poles.frustumCulled = false; CARS.poles.layers.enable(1); scene.add(CARS.poles);
+  const B = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z), Cy = (r, h, x, y, z, s = 8) => new THREE.CylinderGeometry(r, r, h, s).translate(x, y, z);
+  const vm = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const sigG = mergeCol([[Cy(.07, 4.3, 0, 2.15, 0), [.2, .21, .22]], [B(.28, 1.0, .34, 0, 3.75, 0), [.06, .06, .06]], [B(.04, .2, .2, .17, 4.05, 0), [1.4, .15, .1]], [B(.04, .2, .2, .17, 3.75, 0), [.35, .25, .05]], [B(.04, .2, .2, .17, 3.45, 0), [.05, .25, .1]], [B(.34, .06, .4, 0, 4.28, 0), [.06, .06, .06]]]);
+  const busG = mergeCol([[B(3.4, .08, 1.7, 0, 2.55, 0), [.55, .57, .6]], [B(3.3, 1.75, .04, 0, 1.45, -.75), [.45, .55, .6]], [Cy(.05, 2.5, -1.6, 1.25, -.75), [.3, .3, .32]], [Cy(.05, 2.5, 1.6, 1.25, -.75), [.3, .3, .32]], [B(2.6, .08, .4, 0, .48, -.45), [.5, .38, .25]], [B(.9, 1.6, .05, 1.2, 1.4, .72), [.2, .45, .75]]]);
+  const stopG = mergeCol([[Cy(.04, 2.3, 0, 1.15, 0, 6), [.6, .6, .6]], [new THREE.CylinderGeometry(.38, .38, .03, 8).rotateX(Math.PI / 2).rotateY(Math.PI / 2).translate(.03, 2.25, 0), [.75, .08, .07]]]);
+  const mk = (g, nmax) => { const m = new THREE.InstancedMesh(g, vm, nmax); m.count = 0; m.frustumCulled = false; m.layers.enable(1); scene.add(m); return m; };
+  CARS.sig = mk(sigG, 300); CARS.bus = mk(busG, 120); CARS.stop = mk(stopG, 80);
 }
 const hsh = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 function carKind(r) { let acc = 0; for (let i = 0; i < CARK.length; i++) { acc += CARK[i].n; if (r < acc) return i; } return 0; }
@@ -820,7 +861,8 @@ function placeCars(cx, cz) { // carros estacionados e em movimento perto do cent
       const r = hsh(ei * 1.3 + sg, d); if (r > .6) continue; const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
       const off = hw - 1.0, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0) continue;
       const k = carKind(hsh(d, ei)); const yaw = Math.atan2(-dz, dx) + (sg < 0 ? Math.PI : 0); CARS.kinds[k].list.push([x, z, yaw, Math.floor(hsh(ei, d * 3) * CARCOL.length)]); }
-    if (e[3] >= 30 && mov.length < CARS.MAXM) { const nC = Math.floor(L / 70 + hsh(ei, 7) * 1.5); for (let c = 0; c < nC && mov.length < CARS.MAXM; c++) mov.push({ e: ei, s: hsh(ei, c) * L, dir: hsh(c, ei) > .5 ? 1 : -1, v: 7 + hsh(ei, c + 3) * 6, k: carKind(hsh(c + 9, ei)), col: Math.floor(hsh(c, ei * 2) * CARCOL.length) }); }
+    const owE = (ROADS._osm && ROADS._osm.get(ei) || [0])[0], sfE = (ROADS._osm && ROADS._osm.get(ei) || [0, 0, -1])[2];
+    if (e[3] >= 30 && mov.length < CARS.MAXM) { const nC = Math.floor(L / 70 + hsh(ei, 7) * 1.5); for (let c = 0; c < nC && mov.length < CARS.MAXM; c++) mov.push({ e: ei, s: hsh(ei, c) * L, dir: owE ? owE : (hsh(c, ei) > .5 ? 1 : -1), v: 7 + hsh(ei, c + 3) * 6, k: carKind(hsh(c + 9, ei)), col: Math.floor(hsh(c, ei * 2) * CARCOL.length) }); }
   }
   CARS.mov = mov; CARS.at = [cx, cz];
   let np = 0; for (let ei = 0; ei < ROADS.edges.length && np < CARS.poles.instanceMatrix.count; ei++) { const e = ROADS.edges[ei], g = e[6]; if (e[3] < 30 || e[3] >= 70 || Math.abs(g[0] - cx) > R0 || Math.abs(g[1] - cz) > R0) continue; // postes de luz
@@ -829,6 +871,12 @@ function placeCars(cx, cz) { // carros estacionados e em movimento perto do cent
       const off = hw + .55, x = (a[0] + b[0]) / 2 - dz * off * sg, z = (a[1] + b[1]) / 2 + dx * off * sg; if (Math.hypot(x - cx, z - cz) > R0) continue;
       q.setFromAxisAngle(up, Math.atan2(dx * sg, dz * sg)); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); CARS.poles.setMatrixAt(np++, Mt); } }
   CARS.poles.count = np; CARS.poles.instanceMatrix.needsUpdate = true;
+  if (ROADS._pts) { const put = (mesh, list, fn) => { let k = 0; for (const it of list) { if (k >= mesh.instanceMatrix.count) break; if (Math.hypot(it[0] - cx, it[1] - cz) > R0) continue; for (const [x, z, yaw] of fn(it)) { if (k >= mesh.instanceMatrix.count) break; q.setFromAxisAngle(up, yaw); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); mesh.setMatrixAt(k++, Mt); } } mesh.count = k; mesh.instanceMatrix.needsUpdate = true; };
+    const frame = (ei, d) => { const a = ptAt(ei, d - 1), b = ptAt(ei, d + 1); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
+    put(CARS.sig, ROADS._pts.sg, ([x, z, ei, d]) => { const [dx, dz] = frame(ei, d), hw = RW(ROADS.edges[ei][3]), ow = (ROADS._osm.get(ei) || [0])[0], out = [];
+      for (const s of (ow ? [ow] : [1, -1])) { const o = hw + .5, px = x - dz * s * o, pz = z + dx * s * o; out.push([px, pz, Math.atan2(dz * s, -dx * s)]); } return out; });
+    put(CARS.bus, ROADS._pts.bs, ([x, z, ei, d, side]) => { const [dx, dz] = frame(ei, d), hw = RW(ROADS.edges[ei][3]), o = hw + 1.7; return [[x - dz * side * o, z + dx * side * o, Math.atan2(dz * side, -dx * side)]]; });
+    put(CARS.stop, ROADS._pts.st, ([x, z, ei, d]) => { const [dx, dz] = frame(ei, d), hw = RW(ROADS.edges[ei][3]), o = hw + .4; return [[x - dz * o, z + dx * o, Math.atan2(dz, -dx)]]; }); }
   for (const K of CARS.kinds) { K.np = Math.min(K.list.length, K.body.instanceMatrix.count - 0); let i = 0;
     for (const [x, z, yaw, ci] of K.list) { if (i >= K.body.instanceMatrix.count - CARS.MAXM) break; q.setFromAxisAngle(up, yaw); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); K.body.setMatrixAt(i, Mt); K.wh.setMatrixAt(i, Mt); const cc = CARCOL[ci]; col.setRGB(cc[0], cc[1], cc[2]); K.body.setColorAt(i, col); i++; }
     K.np = i; }
@@ -838,15 +886,15 @@ function moveCars(dt, force) {
   const Mt = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s1 = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), col = new THREE.Color(); const adj = nodeAdj();
   const cnt = CARS.kinds.map(K => K.np);
   for (const m of CARS.mov) { const E = edgeGeom(m.e), L = E._c[E._c.length - 1]; m.s += m.v * dt * m.dir;
-    if (m.s > L || m.s < 0) { const e = ROADS.edges[m.e], nd = m.s > L ? e[1] : e[0]; const opts = (adj.get(nd) || []).filter(x => x !== m.e); if (opts.length) { const ne = opts[Math.floor(hsh(m.s, nd) * opts.length) % opts.length], ee = ROADS.edges[ne]; const NL = edgeGeom(ne)._c[edgeGeom(ne)._c.length - 1]; m.e = ne; if (ee[0] === nd) { m.dir = 1; m.s = 0; } else { m.dir = -1; m.s = NL; } } else { m.dir = -m.dir; m.s = cl(m.s, 0, L); } }
+    if (m.s > L || m.s < 0) { const e = ROADS.edges[m.e], nd = m.s > L ? e[1] : e[0]; const owOf = x => (ROADS._osm && ROADS._osm.get(x) || [0])[0]; const opts = (adj.get(nd) || []).filter(x => { if (x === m.e) return false; const o = owOf(x), ee = ROADS.edges[x]; return !o || (ee[0] === nd ? o > 0 : o < 0); }); if (opts.length) { const ne = opts[Math.floor(hsh(m.s, nd) * opts.length) % opts.length], ee = ROADS.edges[ne]; const NL = edgeGeom(ne)._c[edgeGeom(ne)._c.length - 1]; m.e = ne; if (ee[0] === nd) { m.dir = 1; m.s = 0; } else { m.dir = -1; m.s = NL; } } else { m.dir = -m.dir; m.s = cl(m.s, 0, L); } }
     const hw = RW(ROADS.edges[m.e][3]); const a = ptAt(m.e, m.s - 1.2), b = ptAt(m.e, m.s + 1.2); let dx = (b[0] - a[0]) * m.dir, dz = (b[1] - a[1]) * m.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-    const off = hw < 4.5 ? .9 : ROADS.edges[m.e][3] <= 50 ? hw - 3.6 : hw * .5; const x = (a[0] + b[0]) / 2 - dz * off, z = (a[1] + b[1]) / 2 + dx * off;
+    const owM = (ROADS._osm && ROADS._osm.get(m.e) || [0])[0]; const off = owM ? (hw >= 5 ? (hsh(m.k, m.col) > .5 ? 1.7 : -1.7) : 0) : hw < 4.5 ? .9 : ROADS.edges[m.e][3] <= 50 ? hw - 3.6 : hw * .5; const x = (a[0] + b[0]) / 2 - dz * off, z = (a[1] + b[1]) / 2 + dx * off;
     const K = CARS.kinds[m.k], i = cnt[m.k]++; if (i >= K.body.instanceMatrix.count) continue; q.setFromAxisAngle(up, Math.atan2(-dz, dx)); Mt.compose(p.set(x, tY(x, z) + .33, z), q, s1); K.body.setMatrixAt(i, Mt); K.wh.setMatrixAt(i, Mt);
     if (force) { const cc = CARCOL[m.col]; col.setRGB(cc[0], cc[1], cc[2]); K.body.setColorAt(i, col); } }
   CARS.kinds.forEach((K, k) => { K.body.count = K.wh.count = cnt[k]; K.body.instanceMatrix.needsUpdate = true; K.wh.instanceMatrix.needsUpdate = true; if (K.body.instanceColor) K.body.instanceColor.needsUpdate = true; });
 }
 function carsStep(dt) { // devolve true se precisa redesenhar
-  const close = street || V.dist < 900; if (CARS) CARS.poles.visible = !!(street || V.dist < 500) && BASE === 'sat'; if (!carsOn || !close || BASE !== 'sat') { if (CARS) for (const K of CARS.kinds) { K.body.visible = K.wh.visible = false; } return false; }
+  const close = street || V.dist < 900; if (CARS) { const fv = !!(street || V.dist < 500) && BASE === 'sat'; CARS.poles.visible = fv; for (const k of ['sig', 'bus', 'stop']) if (CARS[k]) CARS[k].visible = fv; } if (!carsOn || !close || BASE !== 'sat') { if (CARS) for (const K of CARS.kinds) { K.body.visible = K.wh.visible = false; } return false; }
   if (!ROADS) { roadsNear(); return false; } if (!CARS) initCars();
   const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z;
   if (!CARS.at || Math.hypot(CARS.at[0] - cx, CARS.at[1] - cz) > 220) placeCars(cx, cz);
@@ -1112,7 +1160,7 @@ function bindActs() { const a = $('mcard').querySelector('.acts'); if (a && MLY_
 
 /* ---------- rotas (desviando de ruas alagadas) ---------- */
 let RG = null, routeMesh = null, rState = { from: null, to: null, mode: 'car', avoid: true, pickMode: false };
-async function loadRoads() { if (ROADS) return; ROADS = await loadJSON('m_roads.json'); const n = ROADS.nodes.length / 2; RG = Array.from({ length: n }, () => []); ROADS.edges.forEach((e, i) => { RG[e[0]].push(i); RG[e[1]].push(i); });
+async function loadRoads() { if (ROADS) return; const [rj, oj] = await Promise.all([loadJSON('m_roads.json'), loadJSON('m_osm.json').catch(() => null)]); ROADS = rj; if (oj) { ROADS._osm = new Map(oj.e.map(r => [r[0], [r[1], r[2], r[3]]])); ROADS._pts = oj; } const n = ROADS.nodes.length / 2; RG = Array.from({ length: n }, () => []); ROADS.edges.forEach((e, i) => { RG[e[0]].push(i); RG[e[1]].push(i); });
   const comp = car => { const C = new Int32Array(n).fill(-1); let best = 0, bc = -1, c = 0; for (let s0 = 0; s0 < n; s0++) { if (C[s0] >= 0 || !RG[s0].length) continue; const st = [s0]; C[s0] = c; let k = 0; while (st.length) { const u = st.pop(); k++; for (const ei of RG[u]) { const e = ROADS.edges[ei]; if (car && e[3] <= 5) continue; const v = e[0] === u ? e[1] : e[0]; if (C[v] < 0) { C[v] = c; st.push(v); } } } if (k > best) { best = k; bc = c; } c++; } return [C, bc]; };
   [COMP, MAINC] = comp(false); [COMPC, MAINCC] = comp(true); }
 let COMPC = null, MAINCC = -1, COMP = null, MAINC = -1;
