@@ -189,7 +189,7 @@ const html = `
 <div id="mpad" hidden><span></span><button data-k="f" aria-label="Andar para frente">▲</button><span></span><button data-k="l" aria-label="Virar à esquerda">↶</button><button data-k="b" aria-label="Andar para trás">▼</button><button data-k="r" aria-label="Virar à direita">↷</button></div>
 <div class="mbox" id="mload"><b>Montando o mapa de Lajeado</b><div id="mlt" style="font-size:13px;color:#5f6368">Relevo e imagem aérea…</div><div class="bar"><i id="mlb"></i></div></div>
 <div class="mbox" id="mmsg" hidden></div>
-<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Postes, luzes, placas, semáforos, lixeiras, cor das fachadas e alturas corrigidas no Centro e na Montanha: Mapillary (dados ODbL; fotos CC BY-SA) · Mapa desenhado e detalhes das ruas (mão única, faixas, calçamento, faixas de pedestre, semáforos, paradas): © colaboradores do OpenStreetMap (ODbL), Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
+<div id="mattr"><span id="mpow"></span>Imagem: Esri, Vantor (set/2025) · Texturas (asfalto, calçada, grama, terra, telhas, reboco): Poly Haven e ambientCG (CC0) · Veículos 3D: Quaternius e Rgsdev (CC0) · Postes, luzes, placas, semáforos, lixeiras, cor das fachadas e alturas corrigidas no Centro e na Montanha: Mapillary (dados ODbL; fotos CC BY-SA) · Mapa desenhado e detalhes das ruas (mão única, faixas, calçamento, faixas de pedestre, semáforos, paradas): © colaboradores do OpenStreetMap (ODbL), Overture Maps Foundation · Prédios: GlobalBuildingAtlas (TU Munique), Google/Microsoft Open Buildings, OpenStreetMap; alturas das torres pela sombra na foto · Lugares, endereços e ruas: Overture Maps Foundation, OpenStreetMap · Relevo: ANADEM (IPH/UFRGS e ANA) · Radar: RainViewer · Previsão: MET Norway · Rio: ANA/SGB</div>
 `;
 
 let built = false, active = false;
@@ -291,8 +291,13 @@ const FOGF = `float fogF(float d){ return 1.0-exp(-fogD*fogD*d*d); }`;
 const LIGHT = `uniform sampler2D sMap; uniform mat4 sM; uniform float sOn; uniform vec2 sTex;
 float shadowAt(vec3 wp, vec3 n){ if(sOn<.5) return 1.; vec4 p=sM*vec4(wp+n*.3,1.); vec3 q=p.xyz/p.w; if(q.x<.001||q.x>.999||q.y<.001||q.y>.999||q.z>.999) return 1.;
  vec2 o=1./sTex; float s=0.; float z=q.z-.00012;
+#ifdef SH5
+ s=step(z,texture2D(sMap,q.xy).r)*2.+step(z,texture2D(sMap,q.xy+vec2(o.x*1.3,o.y*.5)).r)+step(z,texture2D(sMap,q.xy+vec2(-o.x*.5,o.y*1.3)).r)+step(z,texture2D(sMap,q.xy+vec2(-o.x*1.3,-o.y*.5)).r)+step(z,texture2D(sMap,q.xy+vec2(o.x*.5,-o.y*1.3)).r); s/=6.;
+#else
  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ s+=step(z,texture2D(sMap,q.xy+vec2(float(i),float(j))*o*1.2).r); }
- s/=9.; vec2 e=min(q.xy,1.-q.xy); return mix(1.,s,smoothstep(0.,.08,min(e.x,e.y))); }
+ s/=9.;
+#endif
+ vec2 e=min(q.xy,1.-q.xy); return mix(1.,s,smoothstep(0.,.08,min(e.x,e.y))); }
 vec3 amb(vec3 n){ return mix(vec3(.47,.44,.40),vec3(.60,.67,.78),n.y*.5+.5); }
 const vec3 SUNC=vec3(1.04,.97,.86);
 vec3 grade(vec3 c){ c=max(c,0.); float l=dot(c,vec3(.299,.587,.114)); c=mix(vec3(l),c,1.14); c=(c-.5)*1.07+.5; c=c*1.06+.01; return clamp(c,0.,1.); }`;
@@ -314,50 +319,79 @@ function makeDetailTex() {
   const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipMapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(LOW ? 2 : 8, R.capabilities.getMaxAnisotropy()); t.needsUpdate = true; DTEX.value = t;
 }
 const SU = { sMap: { value: null }, sM: { value: new THREE.Matrix4() }, sOn: { value: 0 }, sTex: { value: new THREE.Vector2(1, 1) } };
+/* texturas fotográficas de uso livre (CC0, Poly Haven e ambientCG): asfalto, calçadas, grama, terra, concreto, telha, fibrocimento, zinco e reboco.
+   Enquanto o arquivo não chega, cada uma vale a sua cor média (1 pixel). */
+const TXDEF = { asph: ['tx_asphalt', [69, 70, 70]], macro: ['tx_macro', [127, 127, 127]], walk: ['tx_walk', [134, 123, 111]], walk2: ['tx_walk2', [121, 120, 121]], grass: ['tx_grass', [96, 109, 48]], soil: ['tx_soil', [115, 91, 62]],
+  conc: ['tx_concrete', [106, 99, 88]], tile: ['tx_rooftile', [145, 80, 43]], fibro: ['tx_fibro', [116, 107, 100]], metal: ['tx_metal', [170, 179, 174]], plast: ['tx_plaster', [171, 163, 160]] };
+const MATON = { value: 1 }; // 1 = imagem de satélite (materiais valem); 0 = mapa desenhado
+const TX = {}; for (const k in TXDEF) { const c = TXDEF[k][1], t = new THREE.DataTexture(new Uint8Array([c[0], c[1], c[2], 255]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; TX[k] = { value: t }; }
+const MATC = `const vec3 M_ASPH=vec3(.269,.275,.275), M_WALK=vec3(.526,.482,.434), M_WALK2=vec3(.473,.469,.474), M_GRASS=vec3(.378,.426,.19), M_SOIL=vec3(.452,.355,.242), M_CONC=vec3(.417,.388,.345), M_TILE=vec3(.57,.313,.168), M_FIBRO=vec3(.454,.42,.391), M_METAL=vec3(.666,.701,.684), M_PLAST=vec3(.67,.638,.626);`;
+function loadTX() { const an = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy());
+  for (const k in TXDEF) loadImg(TXDEF[k][0] + '.webp').then(im => { let src = im; if (LOW && im.width > 512) { const c = document.createElement('canvas'); c.width = c.height = 512; c.getContext('2d').drawImage(im, 0, 0, 512, 512); src = c; }
+    const t = new THREE.Texture(src); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipMapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = an; t.needsUpdate = true; const old = TX[k].value; TX[k].value = t; old.dispose(); dirty = true; }).catch(() => { }); }
 
 const terrVS = `attribute vec2 loc; uniform vec4 rect; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW;
 void main(){ vUv=rect.xy+loc*rect.zw; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const terrFS = `uniform sampler2D tex; uniform sampler2D dtex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT} ${BOWLGL}
-float th(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float tn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(th(i),th(i+vec2(1,0)),f.x),mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x),f.y);}
-void main(){ if(inBowl(vW.xz)) discard; vec3 c=texture2D(tex,vUv).rgb; vec2 du=fwidth(vUv)*.9;
- vec3 px=texture2D(tex,vUv+vec2(du.x,0.)).rgb, mx=texture2D(tex,vUv-vec2(du.x,0.)).rgb, py=texture2D(tex,vUv+vec2(0.,du.y)).rgb, my=texture2D(tex,vUv-vec2(0.,du.y)).rgb;
- vec3 bl=(px+mx+py+my)*.25; c=clamp(c+(c-bl)*mix(.6,.3,smoothstep(.5,.8,dot(c,vec3(.3,.59,.11)))),0.,1.);
-#ifndef TLOW
- { vec2 d3=du*3.2; vec3 bw=(texture2D(tex,vUv+vec2(d3.x,d3.y)).rgb+texture2D(tex,vUv-vec2(d3.x,d3.y)).rgb+texture2D(tex,vUv+vec2(d3.x,-d3.y)).rgb+texture2D(tex,vUv+vec2(-d3.x,d3.y)).rgb)*.25; c=clamp(c+(c-bw)*.28,0.,1.); } // contraste local (clareza)
+const terrFS = `uniform sampler2D tex; uniform sampler2D dtex; uniform sampler2D tGrass; uniform sampler2D tSoil; uniform sampler2D tConc; uniform sampler2D tAsph; uniform sampler2D tMacro; uniform float matOn; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying vec3 vW; ${FOGF} ${LIGHT} ${BOWLGL} ${MATC}
+void main(){ if(inBowl(vW.xz)) discard; vec3 c=texture2D(tex,vUv).rgb; vec3 bl=c; vec2 w=mod(vW.xz,2000.);
+#ifdef TLOW
+ float nearM=smoothstep(150.,50.,vD)*matOn;
+#else
+ float nearM=smoothstep(210.,70.,vD)*matOn;
 #endif
- c=pow(c,vec3(.9))*1.03; c=.05+c*.95;
- // relevo aparente: o brilho da foto vira um leve relevo iluminado pelo sol (copas, telhados, canteiros)
- float lx=dot(px-mx,vec3(.3,.59,.11)), lz=dot(py-my,vec3(.3,.59,.11)); float lu0=dot(c,vec3(.3,.59,.11)); float rel=clamp(-(lx*sun.x+lz*sun.z)*2.4,-.16,.16)*smoothstep(1200.,200.,vD)*(1.-smoothstep(.5,.75,lu0)); c*=1.+rel; // nas áreas claras e lisas não (lá só tem ruído de compressão da foto)
- // textura fina do chão conforme o que a foto mostra: grama/mato, terra, asfalto/concreto (some aos poucos com a distância, sem serrilhar)
- vec2 w=mod(vW.xz,2000.); float mxc=max(c.r,max(c.g,c.b)), mnc=min(c.r,min(c.g,c.b)), sat=(mxc-mnc)/max(mxc,.01), lum=dot(c,vec3(.3,.59,.11)), lv=length(c-bl);
+ float rel=0.; vec3 lowr=texture2D(tex,vUv,2.3).rgb;
+ if(nearM<.999){ // longe: a foto de satélite, com nitidez, clareza e relevo aparente
+  vec2 du=fwidth(vUv)*.9; vec3 px=texture2D(tex,vUv+vec2(du.x,0.)).rgb, mx=texture2D(tex,vUv-vec2(du.x,0.)).rgb, py=texture2D(tex,vUv+vec2(0.,du.y)).rgb, my=texture2D(tex,vUv-vec2(0.,du.y)).rgb;
+  bl=(px+mx+py+my)*.25; c=clamp(c+(c-bl)*mix(.6,.3,smoothstep(.5,.8,dot(c,vec3(.3,.59,.11)))),0.,1.);
+  c=clamp(c+(c-lowr)*.26,0.,1.);
+  float lx=dot(px-mx,vec3(.3,.59,.11)), lz=dot(py-my,vec3(.3,.59,.11)); rel=clamp(-(lx*sun.x+lz*sun.z)*2.4,-.16,.16)*smoothstep(1200.,200.,vD); }
+ c=pow(c,vec3(.9))*1.03; c=.05+c*.95; float lu0=dot(c,vec3(.3,.59,.11)); c*=1.+rel*(1.-smoothstep(.5,.75,lu0));
+ float mxc=max(c.r,max(c.g,c.b)), mnc=min(c.r,min(c.g,c.b)), sat=(mxc-mnc)/max(mxc,.01), lum=dot(c,vec3(.3,.59,.11)), lv=length(c-(.05+.95*pow(bl,vec3(.9))*1.03));
  float veg=smoothstep(.0,.05,c.g-max(c.r,c.b)*.98)*smoothstep(.06,.16,sat), can=veg*clamp(smoothstep(.42,.25,lum)+smoothstep(.03,.09,lv),0.,1.), lawn=veg-can;
- float soil=smoothstep(.02,.08,c.r-c.g)*smoothstep(.1,.25,sat)*(1.-veg), gray=(1.-smoothstep(.08,.16,sat))*(1.-veg)*smoothstep(.72,.5,lum); // telhado branco na foto não ganha brita
- vec4 d1=texture2D(dtex,w/3.), d2=texture2D(dtex,w/23.+.37), d3=texture2D(dtex,w*.43+.71); // fino, médio e um terceiro para não repetir
- vec4 dd=(d1*.55+d2*.3+d3*.15)-.5; float fade=smoothstep(1600.,100.,vD);
- c*=1.+fade*(lawn*dd.r*1.1+can*dd.g*1.3+soil*dd.b*1.0+gray*dd.a*.3);
- float near=smoothstep(220.,15.,vD); if(near>0.){ float n=tn(w*2.3)*.6+tn(w*7.1)*.4; c*=mix(1.,.9+.2*n,near); c=mix(c,c*1.22+.03,near*.5); }
- vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),.5*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
+ float soil=smoothstep(.02,.08,c.r-c.g)*smoothstep(.1,.25,sat)*(1.-veg), gray=(1.-smoothstep(.08,.16,sat))*(1.-veg)*smoothstep(.72,.5,lum);
+ if(nearM<.999){ // textura fina sobre a foto (some aos poucos com a distância)
+  vec4 d1=texture2D(dtex,w/3.), d2=texture2D(dtex,w/23.+.37); vec4 dd=(d1*.62+d2*.38)-.5; float fade=smoothstep(1600.,100.,vD);
+  c*=1.+fade*(1.-nearM)*(lawn*dd.r*1.1+can*dd.g*1.3+soil*dd.b*1.0+gray*dd.a*.3); }
+ if(nearM>.001){ // perto: materiais de verdade (grama, terra, concreto, asfalto), com a cor média da foto por baixo
+  vec3 lowc=.05+.95*pow(lowr,vec3(.9))*1.03; float lumL=dot(lowc,vec3(.3,.59,.11));
+  float mac=texture2D(tMacro,w/31.).r*2.;
+  vec3 gr=texture2D(tGrass,w/2.6).rgb*(.72+.28*mac); vec3 so=texture2D(tSoil,w/2.9).rgb; vec3 co=texture2D(tConc,w/3.7).rgb*mix(1.,mac,.5); vec3 as=texture2D(tAsph,w/2.1).rgb*mix(1.,mac,.6);
+  vec3 mG=gr*mix(vec3(1.),clamp(lowc/vec3(.30,.37,.22),.5,1.45),.62); mG=mix(mG,so*vec3(.62,.6,.5),can*.22*smoothstep(1.02,1.3,mac));
+  vec3 mS=so*mix(vec3(1.),clamp(lowc/vec3(.55,.42,.32),.6,1.5),.6);
+  vec3 mC=co*clamp(lowc/vec3(.56,.55,.53),.5,1.7);
+  vec3 mA=as*clamp(lumL/.36,.7,1.5);
+  float ws=soil*(1.-veg), wA=(1.-smoothstep(.08,.18,sat))*(1.-veg)*smoothstep(.5,.34,lum);
+  vec3 mat=mG*veg+mS*ws+mix(mC,mA,wA)*(1.-veg)*(1.-soil);
+  c=mix(c,mat,nearM); }
+ vec3 tn_=normalize(vN); float d=dot(tn_,sun); c*=.9+.22*d; c*=mix(1.,mix(.62,1.,shadowAt(vW,tn_)),mix(.5,.95,nearM)*smoothstep(700.,150.,vD)); c*=1.-.22*wet; gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),1.); }`;
 const roofVS = `attribute float aP; uniform vec4 rect; uniform vec2 org; uniform float T; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW;
 void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec2 l=(w.xz-org)/T; vUv=rect.xy+l*rect.zw; vN=normal; vP=aP; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const roofFS = `uniform sampler2D tex; uniform sampler2D dtex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF} ${LIGHT}
+const roofFS = `uniform sampler2D tex; uniform sampler2D tTile; uniform sampler2D tFibro; uniform sampler2D tMetal; uniform sampler2D tConc; uniform float matOn; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec3 vN; varying float vD; varying float vP; varying vec3 vW; ${FOGF} ${LIGHT} ${MATC}
 float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){ vec3 c=texture2D(tex,clamp(vUv,0.001,.999)).rgb; c=pow(c,vec3(.92))*1.06; c=.06+c*.94;
- float kq=floor(vP/2.+.25), pr=step(.5,vP-2.*kq), ang=kq/99.*3.14159; vec3 nn0=normalize(vN); // decodificação robusta (sem tremido entre pixels)
- { // telhado com material inventado conforme a cor da foto: telha cerâmica, telha ondulada (fibrocimento/zinco) ou laje
-  vec2 ax=vec2(cos(ang),sin(ang)); if(nn0.y<.97) ax=normalize(nn0.xz+1e-4); vec2 wq=mod(vW.xz,256.); vec2 q=vec2(dot(wq,ax),dot(wq,vec2(-ax.y,ax.x))); // mod: evita perder precisão longe da origem
-  float mxc=max(c.r,max(c.g,c.b)), mnc=min(c.r,min(c.g,c.b)), sat=(mxc-mnc)/max(mxc,.01); float fwq=max(fwidth(q.x),fwidth(q.y)); float det=1.-smoothstep(.04,.2,fwq);
-  float clay=smoothstep(.04,.12,c.r-c.g*1.1)*smoothstep(.15,.3,sat), metal=(1.-smoothstep(.1,.2,sat))*(1.-clay);
-  float row=fract(q.x/.34), col=fract(q.y/.22+floor(q.x/.34)*.5); float tile=(.86+.2*smoothstep(0.,.25,row)*smoothstep(1.,.7,row))*(.9+.2*sin(col*6.2832)*.5+.1)*(.94+.12*h(floor(vec2(q.x/.34,q.y/.22+floor(q.x/.34)*.5))));
-  float rib=.92+.12*sin(q.y/.177*6.2832); float lap=1.-.12*smoothstep(.96,1.,fract(q.x/2.4));
-  float slab=.95+.08*h(floor(vW.xz*1.7))+.06*(fract(sin(dot(floor(vW.xz/3.),vec2(7.1,3.7)))*91.3)-.5);
-  c*=mix(1.,mix(mix(1.,slab,(1.-clay)*(1.-metal)),mix(tile,rib*lap,metal/(clay+metal+1e-3)),clamp(clay+metal,0.,1.)),det*.9);
+ float kq=floor(vP/2.+.25), pr=step(.5,vP-2.*kq), ang=kq/99.*3.14159; vec3 nn0=normalize(vN);
+ {
+  vec2 ax=vec2(cos(ang),sin(ang)); if(nn0.y<.97) ax=normalize(nn0.xz+1e-4); vec2 wq=mod(vW.xz,256.); vec2 q=vec2(dot(wq,ax),dot(wq,vec2(-ax.y,ax.x)));
+  float nearR=smoothstep(380.,150.,vD)*matOn;
+  if(nearR>.001){
+  vec3 cm=texture2D(tex,clamp(vUv,0.002,.998),3.).rgb; cm=pow(cm,vec3(.92))*1.06; cm=.06+cm*.94;
+  float mxc=max(cm.r,max(cm.g,cm.b)), mnc=min(cm.r,min(cm.g,cm.b)), sat=(mxc-mnc)/max(mxc,.01), lum=dot(cm,vec3(.3,.59,.11));
+  float clay=smoothstep(.04,.12,cm.r-cm.g*1.1)*smoothstep(.15,.3,sat), gray=(1.-smoothstep(.1,.2,sat))*(1.-clay), zinc=gray*smoothstep(.56,.7,lum), fib=gray-zinc, slab=1.-clay-gray;
+  vec2 uv=vec2(q.y,q.x);
+  vec3 lap=vec3(1.-.1*smoothstep(.95,1.,fract(q.x/2.44))); vec3 det=vec3(0.);
+  if(clay>.01) det+=texture2D(tTile,uv/2.5).rgb/M_TILE*clay;
+  if(fib>.01) det+=texture2D(tFibro,uv/1.8).rgb/M_FIBRO*lap*fib;
+  if(zinc>.01) det+=texture2D(tMetal,uv/1.12).rgb/M_METAL*lap*zinc;
+  if(slab>.01) det+=texture2D(tConc,wq/3.7).rgb/M_CONC*slab;
+  float ltyp=clay*.42+fib*.47+zinc*.72+slab*lum; vec3 tint=mix(cm,c,.2)*mix(1.,ltyp/max(lum,.08),.6); tint=mix(tint,vec3(.62,.34,.2)*(ltyp/.42),clay*.35);
+  c=mix(c,clamp(tint*det,0.,1.),nearR); }
  }
- if(pr>.5){ float n=h(floor(vW.xz*1.3))*.06; vec3 con=vec3(.6,.6,.57)+n; c=mix(con,c,.12); }
+ if(pr>.5){ vec3 con=texture2D(tConc,mod(vW.xz,256.)/3.7).rgb*1.5; c=mix(con,c,.12); }
  vec3 nn=normalize(vN); float d=max(dot(nn,sun),0.); float flat_=step(.97,nn.y); float sw_=shadowAt(vW,nn); c*= flat_>.5? (.86+.14*d)*mix(.66,1.,sw_) : (.5*amb(nn).g*1.6+.62*d*sw_); c*=1.-.25*wet; c=grade(c);
  gl_FragColor=vec4(mix(c,fogC,fogF(vD)),1.); }`;
 const wallVS = `attribute vec4 aW; attribute vec2 aB; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp;
 void main(){ vW4=aW; vB=aB; vN=normal; vec4 w=modelMatrix*vec4(position,1.); vWp=w.xyz; vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
-const wallFS = `uniform sampler2D dtex; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform float plain; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF} ${LIGHT}
+const wallFS = `uniform sampler2D dtex; uniform sampler2D tPlast; uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform float plain; varying vec4 vW4; varying vec2 vB; varying vec3 vN; varying float vD; varying vec3 vWp; ${FOGF} ${LIGHT}
 float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 vec3 pal(float i){
@@ -376,7 +410,7 @@ void main(){
  vec3 sky=mix(vec3(.60,.69,.76),vec3(.86,.91,.96),clamp(rf.y*1.6,0.,1.)); sky=mix(vec3(.36,.38,.37),sky,smoothstep(-.06,.10,rf.y));
  float n1=vn(vec2(u,v)*1.9), n2=vn(vec2(u*.21,v*.33)), n3=vn(vec2(u*7.,v*7.));
  vec3 wall=base*(.92+.05*n1+.08*n2+.03*n3);
- vec4 wdt=texture2D(dtex,vec2(u,v)/1.7); wall*=1.+(wdt.b-.5)*.16*(1.-lod); // reboco com grão (inventado)
+ vec3 wdt=texture2D(tPlast,vec2(u,v)/2.6).rgb/vec3(.67,.638,.626); wall*=mix(vec3(1.),wdt,1.-lod); // reboco de verdade (foto), some com a distância
  wall*=1.-.10*vn(vec2(u*1.4,v*.07))*smoothstep(H-3.5,H,v)*(1.-lod); // manchas de chuva escorrendo da platibanda
  vec3 c=wall; float wr=.16; vec3 gavg=mix(vec3(.34,.38,.42),sky,.4);
  bool tall=kind>.5; bool special=v>90.; // casa de máquinas e oitões
@@ -497,7 +531,7 @@ async function init() {
   setupNav(canvas); applyView();
   scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x5a5040, .78)); const dl = new THREE.DirectionalLight(0xffffff, .75); dl.position.copy(SUN).multiplyScalar(1000); scene.add(dl);
   if (LIVE_IMG) { farTex = far.tex; farTex.anisotropy = Math.min(LOW ? 4 : 8, R.capabilities.getMaxAnisotropy()); if (far.bad > far.n / 2) setTimeout(() => { setBase('map'); msg('A imagem de satélite não respondeu (chave da Esri inválida ou limite do mês). Mostrando o mapa desenhado.'); }, 500); } else farTex = mkTex(far);
-  wallMat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: wallVS, fragmentShader: wallFS, uniforms: { dtex: DTEX, ...common(), ...SU, cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
+  wallMat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: wallVS, fragmentShader: wallFS, uniforms: { dtex: DTEX, tPlast: TX.plast, ...common(), ...SU, cam: { value: new THREE.Vector3() }, plain: { value: 0 } } });
   waterMat = new THREE.ShaderMaterial({ vertexShader: waterVS, fragmentShader: waterFS, transparent: true, depthWrite: false, uniforms: { level: { value: 13 }, time: { value: 0 }, sun: { value: SUN }, cam: { value: new THREE.Vector3() }, fogC: { value: FOGC }, fogD: { value: FOGD } } });
   treeMatC = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 0 } } }); treeMatT = new THREE.ShaderMaterial({ vertexShader: treeVS, fragmentShader: treeFS, uniforms: { ...common(), ...SU, trunk: { value: 1 } } }); CROWN = crownGeo(); CROWN0 = LOW ? CROWN : crownGeo(0); TRUNK = new THREE.CylinderGeometry(.11, .2, 1, LOW ? 4 : 5, 1, true);
   buildTiles();
@@ -615,7 +649,7 @@ function buildTiles() {
     const idx = []; for (let b = 0; b < NV - 1; b++) for (let a = 0; a < NV - 1; a++) { const p = b * NV + a; idx.push(p, p + NV, p + 1, p + 1, p + NV, p + NV + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('loc', new THREE.BufferAttribute(loc, 2)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
     const u = { ...common(), tex: { value: farTex }, rect: { value: farRect(tx, tz) } };
-    const m = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: terrVS, fragmentShader: (LOW ? "#define TLOW\n" : "") + terrFS, uniforms: { ...u, ...SU, dtex: DTEX } });
+    const m = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: terrVS, fragmentShader: (LOW ? "#define TLOW\n" : "") + terrFS, uniforms: { ...u, ...SU, dtex: DTEX, tGrass: TX.grass, tSoil: TX.soil, tConc: TX.conc, tAsph: TX.asph, tMacro: TX.macro, matOn: MATON } });
     const mesh = new THREE.Mesh(g, m); scene.add(mesh);
     const t = { i, j, tx, tz, mesh, u, lvl: 0, want: 0, in18: LIVE_IMG || (i >= META.mos[0] && i < META.mos[1] && j >= META.mos[2] && j < META.mos[3]), water: null };
     tiles.set(i + ',' + j, t); buildWater(t);
@@ -647,7 +681,7 @@ function tex16(bi, bj) {
 }
 let BASE = 'sat', farMapTex = null; const cacheM = new Map(), MAXM = LOW ? 10 : 28;
 function texMap(i, j) { const k = i + ',' + j; let e = cacheM.get(k); if (e) e.used = performance.now(); else { e = { tex: null, used: performance.now() }; cacheM.set(k, e); loadImg(`mm_${i}_${j}.webp`).then(im => { e.tex = mkTex(im); refreshTiles(); }).catch(() => { }); } return e.tex; }
-function setBase(b) { BASE = b; $('mbase').textContent = b === 'sat' ? 'Mapa' : 'Satélite'; $('ly-sat').checked = b === 'sat'; $('ly-map').checked = b === 'map'; wallMat.uniforms.plain.value = b === 'map' ? 1 : 0;
+function setBase(b) { BASE = b; $('mbase').textContent = b === 'sat' ? 'Mapa' : 'Satélite'; $('ly-sat').checked = b === 'sat'; $('ly-map').checked = b === 'map'; wallMat.uniforms.plain.value = b === 'map' ? 1 : 0; MATON.value = b === 'sat' ? 1 : 0;
   if (b === 'map' && !farMapTex) loadImg('mm_far.webp').then(im => { farMapTex = mkTex(im); refreshTiles(); }).catch(() => { });
   for (const r of roadTiles.values()) if (r.mesh) r.mesh.visible = false; updateLOD(); dirty = true; }
 let pendingRefresh = false; function refreshTiles() { pendingRefresh = true; dirty = true; }
@@ -689,48 +723,49 @@ void main(){ vR=aR; vL=aL; vO=aO; vC=aC; vec4 w=modelMatrix*vec4(position,1.); v
 const ROADN = `float hh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+vec2(1,1)),f.x),f.y);}
 float ln(float x,float c,float w,float a){ return 1.-smoothstep(w*.5-a,w*.5+a,abs(x-c)); }`;
 // pista: asfalto, faixas pintadas (sem serrilhado), sarjeta e faixas de pedestres nas esquinas
-const roadFS = `uniform sampler2D tex; uniform sampler2D dtex; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float osm; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; varying vec2 vC; ${FOGF} ${ROADN} ${LIGHT}
+const roadFS = `#define SH5
+uniform sampler2D tex; uniform sampler2D dtex; uniform sampler2D tAsph; uniform sampler2D tMacro; uniform sampler2D tSoil; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float osm; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; varying vec2 vC; ${FOGF} ${ROADN} ${LIGHT}
 void main(){ float fade=smoothstep(1300.,450.,vD); if(fade<.01) discard;
  float kind=floor(vR.z+.5), halfW=vR.w>0.?abs(vR.w):3.; float ac=vR.x*halfW, al=vR.y; float A=max(fwidth(ac),.003)*.8, B=max(fwidth(al),.003)*.8;
  vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb; float g=dot(img,vec3(.3,.59,.11));
- float near=smoothstep(520.,90.,vD); float det=1.-smoothstep(.04,.25,A);
- vec2 p=vW.xz; float ag=nz(p*14.)*.5+nz(p*41.)*.5; float big=nz(p*.12); float patch_=step(.83,nz(floor(p/3.)*.71+vec2(kind)));
+ float near=smoothstep(900.,160.,vD); float det=1.-smoothstep(.04,.25,A);
+ vec2 p=mod(vW.xz,4096.); float big=nz(p*.12); float patch_=step(.9,nz(floor(p/3.)*.71+vec2(kind)));
  float ow=floor(vO.x+.5), lnN=floor(vO.y+.5), sf=floor(vO.z+.5);
- vec3 asf=vec3(.255,.258,.262)*(.86+.2*big)*(1.+(ag-.5)*.12*det); asf*=1.-.12*patch_;
- asf*=1.+(texture2D(dtex,p/1.1).a-.5)*.34*near; // brita do asfalto (textura inventada, sem serrilhar)
- float crk=(1.-smoothstep(.0,.018+A*.4,abs(nz(p*.55)-.5)))*smoothstep(.62,.8,nz(p*.11+3.)); asf*=1.-.38*crk*det*near; // trincas
- if(sf>.5&&sf<1.5){ // paralelepípedo de basalto
-  vec2 q=vec2(al/.2,ac/.15); q.x+=step(1.,mod(floor(q.y),2.))*.5; vec2 f=abs(fract(q)-.5); float jn=smoothstep(.36,.47,max(f.x*1.05,f.y));
-  vec3 st=vec3(.34,.33,.32)*(.78+.42*hh(floor(q)))*(.9+.14*big); asf=mix(st,vec3(.25,.23,.2),jn*det*.85); asf=mix(vec3(.31,.3,.29)*(.9+.14*big),asf,det); }
- else if(sf>1.5){ asf=vec3(.47,.38,.29)*(.8+.25*big)*(1.+(ag-.5)*.35*det); }
- float lane=halfW>4.2?halfW*.5:halfW*.5; float trk=ln(abs(ac),lane-.85,.5,.25)+ln(abs(ac),lane+.85,.5,.25); asf*=1.-.07*trk*near; asf*=1.+.06*ln(abs(ac),lane,.9,.3)*near;
- asf*=1.-.32*wet; 
- vec3 c=mix(mix(img,vec3(g),.45)*.85, asf, mix(kind>=30.?.55:.32, .93, near));
- float gut=smoothstep(halfW-.55,halfW-.2,abs(ac))*step(sf,1.5)*step(vC.x,al)*step(vC.y,vL-al); c=mix(c,c*.78+vec3(.04),gut*near);
- float mk=0.; vec3 mc=vec3(.93,.93,.9); float wear=.72+.28*nz(p*3.);
+ float mac=texture2D(tMacro,p/31.).r*2.; vec3 ta=texture2D(tAsph,p/2.1).rgb;
+ vec3 asf=ta*(.9+.18*big)*mix(1.,mac,.8); asf*=1.-.06*patch_;
+ float crk=(1.-smoothstep(.0,.018+A*.4,abs(nz(p*.55)-.5)))*smoothstep(.62,.8,nz(p*.11+3.)); asf*=1.-.32*crk*det;
+ if(sf>1.5){ asf=texture2D(tSoil,p/2.9).rgb*vec3(1.06,.98,.9)*(.85+.2*big); }
+ float lane=halfW*.5; float trk=ln(abs(ac),lane-.85,.5,.25)+ln(abs(ac),lane+.85,.5,.25); asf*=1.-.06*trk; asf*=1.+.05*ln(abs(ac),lane,.9,.3);
+ asf*=1.-.32*wet;
+ vec3 c=mix(mix(img,vec3(g),.45)*.85, asf, mix(kind>=30.?.7:.55, .97, near));
+ float gut=smoothstep(halfW-.5,halfW-.12,abs(ac))*step(sf,1.5)*step(vC.x,al)*step(vC.y,vL-al); c=mix(c,c*.72+vec3(.03),gut*near);
+ float mk=0.; vec3 mc=vec3(.93,.93,.9); float wear=(.66+.34*nz(p*3.))*(.8+.2*smoothstep(.2,.3,ta.r));
  float dash=1.-smoothstep(.45-B*.1,.45+B*.1,fract(al/7.));
  if(sf>.5){ }
  else if(ow>.5||ow<-.5){ float nl=max(lnN,halfW>=4.4?2.:1.); for(int i=1;i<4;i++){ if(float(i)<nl) mk=max(mk,ln(ac,-halfW+2.*halfW*float(i)/nl,.12,A)*dash); } if(kind>=40.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
  else if(kind>=40.||lnN>=2.){ float y=max(ln(ac,.16,.12,A),ln(ac,-.16,.12,A)); if(y>0.){ mk=y; mc=vec3(.93,.74,.16); } if(lnN>=4.){ mk=max(mk,ln(abs(ac),halfW*.5,.12,A)*dash); } if(kind>=45.) mk=max(mk,ln(abs(ac),halfW-.55,.12,A)); }
  else if(kind>=30.&&halfW>=3.4&&osm<.5){ mk=ln(ac,0.,.12,A)*dash; }
  if(osm<.5&&kind>=30.&&kind<70.&&vL>30.){ float e=min(al,vL-al); float zb=step(2.5,e)*step(e,6.)*step(abs(ac),halfW-.5); float st=1.-smoothstep(.45-A,.45+A,abs(fract(ac/1.0)-.5)*2.); if(zb>.5){ mk=max(mk,st); mc=vec3(.94,.94,.92); } }
- float clr=step(vC.x,al)*step(vC.y,vL-al); mk*=clr; // nada de faixa atravessando a outra rua no cruzamento
+ float clr=step(vC.x,al)*step(vC.y,vL-al); mk*=clr;
  c=mix(c,mc,mk*wear*near*mix(.55,.92,det)); c*=mix(.56,1.08,shadowAt(vW,vec3(0,1,0)));
  gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),fade*(1.-smoothstep(halfW-.02,halfW+.04,abs(ac)))); }`;
-// calçada: piso intertravado/ladrilho, meio-fio claro e sombra junto à pista
-const walkFS = `uniform sampler2D tex; uniform sampler2D dtex; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform float osm; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; varying vec2 vC; ${FOGF} ${ROADN} ${LIGHT}
-void main(){ float fade=smoothstep(900.,300.,vD); if(fade<.01) discard; if(vR.y<vC.x-.3||vL-vR.y<vC.y-.3) discard; // calçada não invade a rua que cruza
- float x=vR.x, al=vR.y, sw=vR.w; float A=max(fwidth(x),.003)*.8; float near=smoothstep(380.,60.,vD); float det=1.-smoothstep(.03,.18,A);
+// calçada elevada: piso (bloco de concreto ou pedra irregular, conforme a rua), meio-fio de concreto com a face iluminada
+const walkFS = `#define SH5
+uniform sampler2D tex; uniform sampler2D tWalk; uniform sampler2D tWalk2; uniform sampler2D tConc; uniform vec3 fogC; uniform float fogD; uniform float wet; varying vec2 vUv; varying vec4 vR; varying float vL; varying float vD; varying vec3 vW; varying vec3 vO; varying vec2 vC; ${FOGF} ${ROADN} ${LIGHT}
+void main(){ float fade=smoothstep(900.,300.,vD); if(fade<.01) discard;
+ float x=vR.x, al=vR.y, sw=vR.w; float A=max(fwidth(x),.003)*.8; float near=smoothstep(520.,90.,vD);
  vec3 img=texture2D(tex,clamp(vUv,.001,.999)).rgb;
- float typ=hh(vec2(floor(vL*.13+.5),floor(vR.z+.5)));
- vec3 pc; vec2 q=vec2(al,x);
- if(typ<.55){ vec2 b=q/vec2(.2,.1); b.x+=step(1.,mod(floor(b.y),2.))*.5; vec2 f=abs(fract(b)-.5); float j=smoothstep(.40,.47,max(f.x*1.,f.y*1.)); vec3 k=mix(vec3(.60,.58,.55),vec3(.55,.50,.46),hh(floor(b))); pc=mix(k*(.92+.1*nz(q*9.)),vec3(.36,.35,.33),j*det*.7); }
- else { vec2 f=abs(fract(q)-.5); float j=smoothstep(.47,.495,max(f.x,f.y)); pc=mix(vec3(.70,.69,.66)*(.9+.12*nz(q*5.)+.05*hh(floor(q))),vec3(.42,.41,.39),j*det*.8); }
- pc*=.93+.1*nz(q*.6); pc*=1.+(texture2D(dtex,vW.xz/1.4).b-.5)*.18*near; // grão da calçada
- float curb=1.-smoothstep(.16-A,.16+A,x); pc=mix(pc,vec3(.78,.77,.74)*(.95+.06*nz(q*12.)),curb); pc*=1.-.25*(1.-smoothstep(.16,.32,x))*(1.-curb);
+ float typ=vR.z;
+ vec2 pw=mod(vW.xz,4096.); vec2 q=mix(vec2(al,x),pw,step(.5,vO.x));
+ vec3 pc; if(typ>.5) pc=texture2D(tWalk2,pw/2.4).rgb*1.05; else pc=texture2D(tWalk,q/1.8).rgb;
+ pc*=.93+.12*nz(pw*.45);
+ float curb=1.-smoothstep(.15-A,.15+A,x);
+ if(x<.3){ vec3 cb=texture2D(tConc,pw/1.3).rgb*1.7*(.95+.08*nz(vec2(al*.9,3.))); pc=mix(pc,cb,curb); pc*=1.-.2*(1.-smoothstep(.15,.27,x))*(1.-curb); }
+ pc*=mix(1.,.8,step(x,-.001)); 
  pc*=1.-.3*wet;
- vec3 c=mix(img,pc,mix(.25,.92,near)); c*=mix(.56,1.08,shadowAt(vW,vec3(0,1,0)));
- gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),fade*(1.-smoothstep(sw-.25,sw,x))); }`;
+ vec3 c=mix(img,pc,mix(.5,.97,near)); c*=mix(.56,1.08,shadowAt(vW+vec3(0.,.1,0.),vec3(0,1,0)));
+ float aw=fade*(1.-smoothstep(sw-.22,sw,x)); if(aw<.04) discard;
+ gl_FragColor=vec4(mix(grade(c),fogC,fogF(vD)),aw); }`;
 let roadsReq = false; const roadTiles = new Map(); let roadMat0 = null;
 const RW = sp => sp >= 70 ? 6.5 : sp >= 55 ? 5.5 : sp >= 45 ? 5 : sp >= 40 ? 4.5 : sp >= 30 ? 3.6 : sp >= 25 ? 3 : sp >= 15 ? 2.4 : 0;
 function tY(x, z) { // altura igual à da malha do terreno (que é mais grossa que o relevo)
@@ -743,30 +778,50 @@ let roadQueue = [], roadBusy = false;
 function roadsNear() {
   if (!ROADS) { if (!roadsReq) { roadsReq = true; loadRoads().then(() => { dirty = true; }).catch(() => { }); } return; }
   if (!ROADS._byTile) { const m = new Map(), T = META.tile; ROADS.edges.forEach((e, ei) => { if (RW(e[3]) <= 0) return; const g = e[6], ks = new Set(); for (let i = 0; i < g.length; i += 2) { ks.add(Math.floor((g[i] - META.mx) / T) + ',' + Math.floor((g[i + 1] - META.mz) / T)); if (i + 2 < g.length) ks.add(Math.floor(((g[i] + g[i + 2]) / 2 - META.mx) / T) + ',' + Math.floor(((g[i + 1] + g[i + 3]) / 2 - META.mz) / T)); } for (const k of ks) { let a = m.get(k); if (!a) { a = []; m.set(k, a); } a.push(ei); } }); ROADS._byTile = m; }
-  for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = BASE === 'sat' && t.vis && t.d < (LOW ? 700 : 1300) && V.dist < 1800; const r = roadTiles.get(k);
+  for (const t of tiles.values()) { const k = t.i + ',' + t.j; const want = BASE === 'sat' && t.vis && t.d < (LOW ? 700 : 1300) && (street || V.dist < 1800); const r = roadTiles.get(k);
     if (want && !r) { roadTiles.set(k, { mesh: null }); roadQueue.push(t); } else if (r && r.mesh) r.mesh.visible = BASE === 'sat' && (want || (t.d < 1600 && t.vis)); }
   if (!roadBusy && roadQueue.length) buildRoadTile(roadQueue.shift());
 }
 async function buildRoadTile(t) {
-  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], al = [], ao = [], ac = [], idx = [], wpos = [], war = [], wal = [], wao = [], wac = [], widx = []; let n = 0, wn = 0, t0 = performance.now();
+  roadBusy = true; const k = t.i + ',' + t.j, list = ROADS._byTile.get(k) || []; const pos = [], ar = [], al = [], ao = [], ac = [], idx = [], wpos = [], war = [], wal = [], wao = [], widx = []; let n = 0, wn = 0, t0 = performance.now();
+  const inTile = (x, z) => x - t.tx >= 0 && x - t.tx < META.tile && z - t.tz >= 0 && z - t.tz < META.tile, HC = .15; // HC: altura do meio-fio
+  // grade com os trechos de pista deste quadro: a calçada de uma rua não pode cair em cima do asfalto de outra (avenidas de pista dupla, alças)
+  const SG = new Map(), CS = 24; for (const ej of list) { const p = edgeGeom(ej)._p, h2 = RW(ROADS.edges[ej][3]); for (let i = 1; i < p.length; i++) { const a = p[i - 1], b = p[i]; for (let cx = Math.floor((Math.min(a[0], b[0]) - h2) / CS); cx <= Math.floor((Math.max(a[0], b[0]) + h2) / CS); cx++) for (let cz = Math.floor((Math.min(a[1], b[1]) - h2) / CS); cz <= Math.floor((Math.max(a[1], b[1]) + h2) / CS); cz++) { const kk = cx + ',' + cz; let L = SG.get(kk); if (!L) SG.set(kk, L = []); L.push([ej, a[0], a[1], b[0], b[1], h2 - .25]); } } }
+  const onRoad = (x, z, self) => { const L = SG.get(Math.floor(x / CS) + ',' + Math.floor(z / CS)); if (!L) return false; for (const [ej, ax, az, bx, bz, h2] of L) { if (ej === self) continue; const ux = bx - ax, uz = bz - az, tt = cl(((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1), 0, 1); if (Math.hypot(x - ax - ux * tt, z - az - uz * tt) < h2) return true; } return false; };
+  const wtyp = ei => ((ROADS.edges[ei][3] >= 40) !== (hsh(ei, 7.3) < .22)) ? 1 : 0;
+  const wv = (x, z, dy, xx, alg, ei, sw, tot, world) => { wpos.push(x, tY(x, z) + dy, z); war.push(xx, alg, wtyp(ei), sw); wal.push(tot); wao.push(world, 0, 0); return wn++; };
   for (const ei of list) {
     if (performance.now() - t0 > 8) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
     const e = ROADS.edges[ei], hw = RW(e[3]), g = e[6], P = []; for (let i = 0; i < g.length; i += 2) P.push([g[i], g[i + 1]]);
-    const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(L / 8); for (let s = 1; s <= m; s++) Q.push([a[0] + (b[0] - a[0]) * s / m, a[1] + (b[1] - a[1]) * s / m]); }
+    const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.ceil(L / (LOW ? 14 : 11)); for (let s = 1; s <= m; s++) Q.push([a[0] + (b[0] - a[0]) * s / m, a[1] + (b[1] - a[1]) * s / m]); }
     let along = 0; const base = n; let tot = 0; for (let i = 1; i < Q.length; i++) tot += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
-    const oi = ROADS._osm && ROADS._osm.get(ei) || [0, 0, -1]; const sw = e[3] >= 25 && e[3] < 70 && oi[2] !== 2 ? (e[3] >= 40 ? 3 : 2.3) : 0;
+    const oi = ROADS._osm && ROADS._osm.get(ei) || [0, 0, -1], sf = SURF(ei), sw = SWOF(ei);
     for (let i = 0; i < Q.length; i++) { const a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; if (i) along += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
-      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); al.push(tot); ao.push(oi[0], oi[1], oi[2]); ac.push(e._c0 || 0, e._c1 || 0); n++; }
-      const inT = i && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) >= 0 && ((Q[i][0] + Q[i - 1][0]) / 2 - t.tx) < META.tile && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) >= 0 && ((Q[i][1] + Q[i - 1][1]) / 2 - t.tz) < META.tile;
-      if (inT) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); }
-      if (sw) { for (const sg of [-1, 1]) for (const [ww, xx] of [[hw, 0], [hw + sw, sw]]) { const x = Q[i][0] - dz * ww * sg, z = Q[i][1] + dx * ww * sg; wpos.push(x, tY(x, z) + .33, z); war.push(xx, along, ei, sw); wal.push(tot); wao.push(0, 0, 0); wac.push(e._c0 || 0, e._c1 || 0); wn++; }
-        if (inT) { for (let s2 = 0; s2 < 2; s2++) { const q = wn - 4 + s2 * 2, p0 = q - 4; widx.push(p0, p0 + 1, q, p0 + 1, q + 1, q); } } } }
+      const w = hw + .4; for (const sg of [-1, 1]) { const x = Q[i][0] - dz * w * sg, z = Q[i][1] + dx * w * sg; pos.push(x, tY(x, z) + .35, z); ar.push(sg * w / hw, along, e[3], hw); al.push(tot); ao.push(oi[0], oi[1], sf); ac.push(e._c0 || 0, e._c1 || 0); n++; }
+      if (i && inTile((Q[i][0] + Q[i - 1][0]) / 2, (Q[i][1] + Q[i - 1][1]) / 2)) { const q = base + i * 2; idx.push(q - 2, q - 1, q, q - 1, q + 1, q); } }
+    // calçada elevada dos dois lados, do fim de uma esquina ao começo da outra: face do meio-fio, piso e borda de fora
+    if (sw) { const c0 = e._c0 || 0, c1 = e._c1 || 0, span = tot - c0 - c1; if (span > .8) { const m = Math.max(1, Math.ceil(span / (LOW ? 16 : 11))); let prev = null, pm = null, pb = null;
+      for (let j = 0; j <= m; j++) { const sd = c0 + span * j / m, [px, pz, dx, dz] = endAt(ei, 0, sd), row = [], blk = [];
+        for (const sg of [-1, 1]) { const nx = -dz * sg, nz = dx * sg, at = (ww, dy, xx) => wv(px + nx * ww, pz + nz * ww, dy, xx, sd, ei, sw, tot, 0); row.push(at(hw, .33, -HC), at(hw, .35 + HC, 0), at(hw + sw, .35 + HC, sw));
+          blk.push(onRoad(px + nx * (hw + .15), pz + nz * (hw + .15), ei) || onRoad(px + nx * (hw + sw * .6), pz + nz * (hw + sw * .6), ei) || onRoad(px + nx * (hw + sw), pz + nz * (hw + sw), ei)); }
+        if (prev && inTile((px + pm[0]) / 2, (pz + pm[1]) / 2)) for (const o of [0, 3]) { if (blk[o / 3] || pb[o / 3]) continue; for (let q = 0; q < 2; q++) { const a0 = prev[o + q], a1 = prev[o + q + 1], b0 = row[o + q], b1 = row[o + q + 1]; widx.push(a0, a1, b0, a1, b1, b0); } }
+        prev = row; pm = [px, pz]; pb = blk; } } }
   }
-  if (n) { const U = { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, osm: { value: ROADS._pts ? 1 : 0 }, dtex: DTEX, ...SU };
-    const mk = (P, AR, AL, AO, AC, I, fs, ro) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(AR, 4)); gg.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); gg.setAttribute('aO', new THREE.Float32BufferAttribute(AO, 3)); gg.setAttribute('aC', new THREE.Float32BufferAttribute(AC, 2)); gg.setIndex(I); gg.computeBoundingSphere();
-      const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: roadVS, fragmentShader: fs, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: U });
+  // cantos das esquinas (cruzamentos dentro deste quadro)
+  for (const [nd, cs] of ROADS._corn) { const nx = ROADS.nodes[nd * 2], nz = ROADS.nodes[nd * 2 + 1]; if (!inTile(nx, nz)) continue;
+    for (const { a, b, K, M } of cs) { const [ea, enda, hwa, swa, ca] = a, [eb, endb, hwb, swb, cb] = b; if (!swa && !swb) continue;
+      const A = endAt(ea, enda, ca), B = endAt(eb, endb, cb), an = [-A[3], A[2]], bn = [B[3], -B[2]], tot = edgeGeom(ea)._c[ROADS.edges[ea]._c.length - 1], swm = Math.max(swa, swb);
+      const top = (x, z, xx) => wv(x, z, .35 + HC, xx, 0, ea, swm, tot, 1), low = (x, z) => wv(x, z, .33, -HC, 0, ea, swm, tot, 1);
+      const A1 = [A[0] + an[0] * hwa, A[1] + an[1] * hwa], A2 = [A[0] + an[0] * (hwa + swa), A[1] + an[1] * (hwa + swa)], B1 = [B[0] + bn[0] * hwb, B[1] + bn[1] * hwb], B2 = [B[0] + bn[0] * (hwb + swb), B[1] + bn[1] * (hwb + swb)];
+      const curb = K ? [A1, K, B1] : [A1, B1], outer = K ? [A2, M, B2] : [A2, B2];
+      const ct = curb.map(p => top(p[0], p[1], 0)), cl_ = curb.map(p => low(p[0], p[1])), ot = outer.map((p, i) => top(p[0], p[1], i === 0 ? swa : i === outer.length - 1 ? swb : swm));
+      for (let i = 0; i + 1 < ct.length; i++) widx.push(cl_[i], ct[i], cl_[i + 1], ct[i], ct[i + 1], cl_[i + 1]); // face do meio-fio
+      if (K) { widx.push(ct[1], ct[0], ot[0], ct[1], ot[0], ot[1], ct[1], ot[1], ot[2], ct[1], ot[2], ct[2]); } else widx.push(ct[0], ot[0], ot[1], ct[0], ot[1], ct[1]); } }
+  if (n) { const U = { tex: t.u.tex, rect: t.u.rect, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, osm: { value: ROADS._pts ? 1 : 0 }, dtex: DTEX, tAsph: TX.asph, tMacro: TX.macro, tSoil: TX.soil, tWalk: TX.walk, tWalk2: TX.walk2, tConc: TX.conc, ...SU };
+    const mk = (P, AR, AL, AO, AC, I, fs, ro, side) => { const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); gg.setAttribute('aR', new THREE.Float32BufferAttribute(AR, 4)); gg.setAttribute('aL', new THREE.Float32BufferAttribute(AL, 1)); gg.setAttribute('aO', new THREE.Float32BufferAttribute(AO, 3)); gg.setAttribute('aC', new THREE.Float32BufferAttribute(AC, 2)); gg.setIndex(I); gg.computeBoundingSphere();
+      const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: roadVS, fragmentShader: fs, transparent: true, depthWrite: side === THREE.DoubleSide, side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: U });
       const m = new THREE.Mesh(gg, mat); m.renderOrder = ro; return m; };
-    const m = mk(pos, ar, al, ao, ac, idx, roadFS, 2); if (wn) m.add(mk(wpos, war, wal, wao, wac, widx, walkFS, 1)); const zb = zebraMesh(t, U); if (zb) m.add(zb); scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
+    const m = mk(pos, ar, al, ao, ac, idx, roadFS, 2, THREE.FrontSide); if (widx.length) m.add(mk(wpos, war, wal, wao, new Float32Array(wn * 2), widx, walkFS, 1, THREE.DoubleSide)); const zb = zebraMesh(t, U); if (zb) m.add(zb); scene.add(m); roadTiles.set(k, { mesh: m }); dirty = true; }
   roadBusy = false;
 }
 
@@ -797,7 +852,7 @@ function crownGeo(det) {
 
 /* ---------- sombras do sol (mapa de profundidade visto do sol, perto da câmera) e céu ---------- */
 let SHD = null, sky = null;
-function initShadow() { if (!DTEX.value) makeDetailTex();
+function initShadow() { if (!DTEX.value) { makeDetailTex(); loadTX(); }
   const S = LOW ? 1536 : 3072; const rt = new THREE.WebGLRenderTarget(S, S, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   rt.depthTexture = new THREE.DepthTexture(S, S); rt.depthTexture.type = THREE.UnsignedIntType;
   const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 10, 6000); c.layers.set(1);
@@ -898,18 +953,55 @@ function buildSigns(cx, cz) {
       g.fillStyle = lum > 150 ? '#1a1a1a' : '#ffffff'; let fs = 64; g.font = `700 ${fs}px "Barlow Condensed", Barlow, Arial Narrow, sans-serif`; const txt = sg.name.toUpperCase(); const maxW = 512 * .92 * Math.min(1, (sg.w / sg.hh) / (512 / 96)); while (g.measureText(txt).width > maxW && fs > 24) { fs -= 2; g.font = `700 ${fs}px "Barlow Condensed", Barlow, Arial Narrow, sans-serif`; }
       g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, X + 256, Y + 50); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(X, Y + 90, 512, 6);
       const u0 = X / 2048, u1 = (X + 512) / 2048, v0 = 1 - (Y + 96) / 2048, v1 = 1 - Y / 2048;
-      const hx = sg.ux * sg.w / 2, hz = sg.uz * sg.w / 2, by = sg.y0, ty = sg.y0 + sg.hh, sh = .72 + .38 * Math.max(0, sg.nx * SUN.x + sg.nz * SUN.z);
+      const fl = (-sg.uz * sg.nx + sg.ux * sg.nz) < 0 ? -1 : 1, hx = sg.ux * sg.w / 2 * fl, hz = sg.uz * sg.w / 2 * fl, by = sg.y0, ty = sg.y0 + sg.hh, sh = .72 + .38 * Math.max(0, sg.nx * SUN.x + sg.nz * SUN.z);
       const q = [[sg.cxs - hx, by, sg.czs - hz, u0, v0], [sg.cxs + hx, by, sg.czs + hz, u1, v0], [sg.cxs + hx, ty, sg.czs + hz, u1, v1], [sg.cxs - hx, ty, sg.czs - hz, u0, v1]];
       for (const ix of [0, 1, 2, 0, 2, 3]) { const v = q[ix]; P.push(v[0], v[1], v[2]); UV.push(v[3], v[4]); C.push(sh, sh, sh); } });
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); geo.computeBoundingSphere();
     const tex = new THREE.CanvasTexture(cv); tex.anisotropy = Math.min(8, R.capabilities.getMaxAnisotropy()); tex.minFilter = THREE.LinearMipMapLinearFilter;
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, side: THREE.DoubleSide, fog: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.layers.enable(1); scene.add(m); SIGNS.meshes.push(m); }
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, vertexColors: true, side: THREE.FrontSide, fog: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.layers.enable(1); scene.add(m); SIGNS.meshes.push(m); }
   dirty = true;
 }
 function signsStep() { const show = (street || V.dist < 650) && BASE === 'sat' && bOn; if (SIGNS) for (const m of SIGNS.meshes) m.visible = show; if (!show) return;
   const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z; if (!SIGNS || Math.hypot(SIGNS.at[0] - cx, SIGNS.at[1] - cz) > 180) { if (!SEARCH || !ROADS) { if (!ROADS) roadsNear(); return; } buildSigns(cx, cz); } }
 
 /* ---------- carros: estacionados junto ao meio-fio e andando nas vias principais ---------- */
+const carNVS = `attribute float aM; varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD; varying float vM;
+void main(){ vL=position; vNl=normal; vM=aM; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
+ #ifdef USE_INSTANCING_COLOR
+ vC=instanceColor;
+ #else
+ vC=vec3(.8);
+ #endif
+ vec4 mv=viewMatrix*w; vD=-mv.z; gl_Position=projectionMatrix*mv; }`;
+const CARENV = `float h1(float x){return fract(sin(x*12.9898)*43758.5453);}
+vec3 envB(vec3 r){ vec3 skc=mix(fogC,vec3(.4,.55,.8),smoothstep(.1,.8,r.y)); return mix(mix(vec3(.12,.12,.115),vec3(.36,.37,.37),smoothstep(-.1,.03,r.y)),skc,smoothstep(.0,.35,r.y)); }
+vec3 envR(vec3 r){ float a=atan(r.z,r.x)*.15915+.5, cl=floor(a*44.), hb=.03+.16*h1(cl)*h1(cl+.37), tr=.055+.03*sin(a*195.)+.02*sin(a*77.), sk=max(hb,tr);
+ vec3 skc=mix(fogC,vec3(.38,.53,.78),smoothstep(.06,.75,r.y)); vec3 bc=tr>hb?vec3(.1,.13,.09):mix(vec3(.14,.15,.16),vec3(.36,.35,.33),h1(cl+.71));
+ vec3 e=mix(vec3(.1,.1,.095),bc,smoothstep(-.03,.01,r.y)); return mix(e,skc,smoothstep(sk-.012,sk+.012,r.y)); }`;
+// modelo de perto: cada face tem o seu material; a pintura reflete o céu, os vidros refletem a rua, faróis e lanternas brilham
+const carNFS = `uniform vec3 sun; uniform vec3 fogC; uniform float fogD; uniform float wet; uniform vec3 cam; uniform vec4 shape; uniform float liv; varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD; varying float vM; ${FOGF} ${LIGHT} ${CARENV}
+void main(){ float m=floor(vM+.5), lv=floor(liv+.5), belt=shape.x; vec3 n=normalize(vN); vec3 v=normalize(cam-vWp); if(dot(n,v)<0.) n=-n; vec3 r=reflect(-v,n);
+ float fr=.04+.96*pow(1.-max(dot(n,v),0.),5.); float swc=shadowAt(vWp,n); float nl=max(dot(n,sun),0.), rs=max(dot(r,sun),0.); float sp1=pow(rs,160.)*swc, sp2=pow(rs,14.)*swc;
+ vec3 lit=amb(n)+SUNC*.62*nl*swc; bool side=abs(vNl.z)>.55; vec3 col;
+ if(m<.5){ vec3 c=vC;
+  if(lv>.5&&lv<1.5){ c=vec3(.9,.9,.89); if(side&&vL.y>belt-.40&&vL.y<belt-.10){ c=vec3(.93,.74,.08); if(vL.y>belt-.14||vL.y<belt-.36) c=vec3(.07,.09,.08); } }
+  if(lv>1.5&&lv<2.5){ c=vec3(.9,.9,.89); if(side&&vL.y>belt-.40&&vL.y<belt-.16) c=vec3(.05,.27,.66); if(side&&vL.y>belt-.16&&vL.y<belt-.10) c=vec3(.95,.74,.1); }
+  if(lv>2.5&&lv<3.5) c=vec3(.91,.91,.9);
+  if(lv>3.5){ c=vL.y<1.3?vec3(.07,.27,.63):vec3(.9,.9,.89); if(side&&vL.y>1.18&&vL.y<1.3) c=vec3(.95,.76,.12); }
+  float lum=dot(c,vec3(.33)); vec3 base=c*lit; col=mix(base,envB(r)*mix(vec3(.5+.5*lum),c*1.1,.25),fr*.5)+vec3(1.,.97,.9)*(sp1*1.5+sp2*.1);
+  col*=mix(.84,1.,smoothstep(.2,.75,vL.y)); }
+ else if(m<1.5){ col=mix(vec3(.02,.026,.032),envR(r)+vec3(.05)*exp(-abs(r.y)*30.),.16+.72*fr)+vec3(1.,.97,.9)*(sp1*2.4+sp2*.12); }
+ else if(m<2.5){ col=vec3(.055,.055,.06)*(lit+.1)+envB(r)*fr*.2; }
+ else if(m<3.5){ col=vec3(.03,.03,.034)*(lit+.15); }
+ else if(m<4.5){ col=vec3(.5,.51,.54)*lit*.85+envB(r)*(.12+.4*fr)+vec3(1.,.97,.9)*sp2*.35; }
+ else if(m<5.5){ col=mix(vec3(.7,.72,.74),envB(r),.3)*(.75+.35*lit.g)+vec3(1.,.97,.9)*(sp1*2.+.12); }
+ else if(m<6.5){ col=vec3(.5,.035,.03)*(lit+.3)+envB(r)*fr*.3+vec3(1.,.3,.2)*sp1; }
+ else if(m<7.9){ float t=(vM-7.)/.4; col=(t>.74?vec3(.05,.2,.6):vec3(.9,.9,.88))*(lit*.9+.1); }
+ else if(m<8.5){ col=vec3(1.5,.14,.1); }
+ else if(m<9.5){ col=(lv>.5&&lv<1.5)?vec3(1.5,.14,.1):vec3(.14,.33,1.5); }
+ else if(m<11.5){ col=vec3(.74,.07,.05)*lit+envB(r)*fr*.3; }
+ else { col=vec3(.4,.4,.42)*lit; }
+ col*=mix(.74,1.,swc); col*=1.-.18*wet; gl_FragColor=vec4(mix(grade(col),fogC,fogF(vD)),1.); }`;
 const carVS = `varying vec3 vL; varying vec3 vNl; varying vec3 vN; varying vec3 vC; varying vec3 vWp; varying float vD;
 void main(){ vL=position; vNl=normal; vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vWp=w.xyz; vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal);
  #ifdef USE_INSTANCING_COLOR
@@ -940,8 +1032,8 @@ void main(){ float belt=shape.x, roof=shape.y, L2=shape.z, bp=shape.w; vec3 n=no
  // pinturas: ônibus azul e branco; viaturas brancas com faixas; ambulância branca com faixa vermelha
  if(lv>3.5) c=vL.y<1.25?vec3(.06,.26,.62):vec3(.9,.9,.89);
  if(lv>3.5&&vL.y>1.05&&vL.y<1.25&&abs(vNl.z)>.5) c=vec3(.95,.75,.1);
- if(lv>.5&&lv<1.5&&abs(vNl.z)>.5){ if(vL.y>.55&&vL.y<.74) c=vec3(.08,.16,.38); if(vL.y<.5) c=vec3(.12,.12,.13); }
- if(lv>1.5&&lv<2.5&&abs(vNl.z)>.5){ if(vL.y>.58&&vL.y<.8) c=vec3(.05,.3,.68); if(vL.y>.8&&vL.y<.86) c=vec3(.95,.72,.1); }
+ if(lv>.5&&lv<1.5&&abs(vNl.z)>.5){ if(vL.y>belt-.40&&vL.y<belt-.10) c=vec3(.93,.74,.08); }
+ if(lv>1.5&&lv<2.5&&abs(vNl.z)>.5){ if(vL.y>belt-.40&&vL.y<belt-.16) c=vec3(.05,.27,.66); if(vL.y>belt-.16&&vL.y<belt-.10) c=vec3(.95,.74,.1); }
  if(lv>2.5&&lv<3.5&&abs(vNl.z)>.5&&vL.y>.95&&vL.y<1.12) c=vec3(.75,.06,.05);
  bool bar=(lv>.5&&lv<3.5)&&vL.y>shape.y+.02&&(lv<2.5||vL.y>2.52);
  if(bar){ vec3 bc=(vL.z>0.||lv>2.5)?vec3(1.6,.15,.12):vec3(.15,.35,1.6); gl_FragColor=vec4(mix(bc,fogC,fogF(vD)),1.); return; }
@@ -975,71 +1067,31 @@ void main(){ float belt=shape.x, roof=shape.y, L2=shape.z, bp=shape.w; vec3 n=no
   if(vNl.x<-.55&&vL.x<-L2*.6&&lv>3.5&&vL.y>.65&&vL.y<.95&&az>.85) col=vec3(.55,.04,.03)+env*fr*.3; // ônibus: lanternas
   if(abs(vNl.x)>.55&&abs(vL.x)>L2*.6&&az<.2&&lv<3.5){ float y0=vNl.x>0.?.42:.58; if(vL.y>y0&&vL.y<y0+.13){ col=vec3(.92,.92,.9)*(amb(n)+.3); if(vL.y>y0+.105) col=vec3(.05,.2,.6); } } } // placa Mercosul
  col*=mix(.72,1.,swc); col*=1.-.2*wet; gl_FragColor=vec4(mix(grade(col),fogC,fogF(vD)),1.); }`;
-const CARK = [ // perfil lateral (comprimento x altura), largura, cintura, teto, meio-comprimento, coluna B; n = frequência; liv = pintura especial
-  { p: [[-1.9, .3], [1.9, .3], [1.92, .64], [1.78, .8], [.9, .95], [.25, 1.42], [-1.4, 1.43], [-1.86, 1.02], [-1.92, .8]], w: 1.64, belt: .95, roof: 1.42, L: 1.9, bp: -.35, n: .26 }, // hatch popular (tipo Uno, Gol, Mobi)
-  { p: [[-2.25, .3], [2.25, .3], [2.27, .66], [2.1, .8], [1.1, .93], [.35, 1.42], [-.95, 1.42], [-1.72, 1.0], [-2.22, .95], [-2.27, .7]], w: 1.76, belt: .95, roof: 1.42, L: 2.25, bp: -.25, n: .2 }, // sedã (tipo Voyage, Prisma, Virtus)
-  { p: [[-2.1, .4], [2.1, .4], [2.12, .84], [1.98, 1.02], [1.25, 1.1], [.7, 1.66], [-1.9, 1.68], [-2.08, 1.25], [-2.12, .92]], w: 1.8, belt: 1.12, roof: 1.68, L: 2.1, bp: -.45, n: .2 }, // SUV compacto (tipo EcoSport, Creta, T-Cross)
-  { p: [[-2.5, .38], [2.5, .38], [2.52, .85], [2.35, 1.02], [1.5, 1.12], [.95, 1.66], [-.15, 1.68], [-.2, 1.12], [-2.5, 1.12], [-2.52, .9]], w: 1.74, belt: 1.12, roof: 1.68, L: 2.5, bp: .4, n: .1 }, // picape pequena (tipo Strada, Saveiro)
-  { p: [[-2.0, .3], [2.0, .3], [2.03, .52], [1.97, .7], [1.75, .84], [1.35, .92], [.95, .97], [.7, 1.05], [.45, 1.3], [.2, 1.43], [-.25, 1.5], [-.7, 1.44], [-1.05, 1.32], [-1.4, 1.12], [-1.75, .92], [-1.95, .72], [-2.02, .52]], w: 1.54, belt: .98, roof: 1.48, L: 2.0, bp: -.1, n: .04, wr: .3, r: .62, th: .7 }, // carro antigo arredondado (tipo Fusca): capô curvo, teto em arco, traseira caída
-  { p: [[-2.1, .3], [2.1, .3], [2.12, .68], [1.96, .82], [.95, .98], [.2, 1.45], [-1.55, 1.44], [-2.05, 1.05], [-2.12, .8]], w: 1.76, belt: .98, roof: 1.45, L: 2.1, bp: -.4, n: .2 }, // hatch médio (tipo Golf, 208, Onix, HB20)
-  { p: [[-2.65, .38], [2.65, .38], [2.67, .82], [2.5, 1.02], [2.0, 1.15], [1.6, 1.95], [1.25, 2.5], [-2.65, 2.5], [-2.67, .82]], w: 2.0, belt: 1.2, roof: 1.95, L: 2.65, bp: 1.35, n: 0, wr: .34, liv: 3, bar: [1.3, 2.5] }, // ambulância (van branca)
-  { p: [[-6.0, .45], [6.0, .45], [6.05, .9], [5.98, 2.85], [5.7, 3.1], [-5.9, 3.1], [-6.05, 2.88], [-6.05, .9]], w: 2.5, belt: 1.2, roof: 2.75, L: 6.0, bp: 99, n: 0, wr: .5, liv: 4 }, // ônibus urbano
-  { p: [[-2.25, .3], [2.25, .3], [2.27, .66], [2.1, .8], [1.1, .93], [.35, 1.42], [-.95, 1.42], [-1.72, 1.0], [-2.22, .95], [-2.27, .7]], w: 1.76, belt: .95, roof: 1.42, L: 2.25, bp: -.25, n: 0, liv: 1, bar: [-.3, 1.42] }, // viatura da Brigada Militar
-  { p: [[-2.1, .3], [2.1, .3], [2.12, .68], [1.96, .82], [.95, .98], [.2, 1.45], [-1.55, 1.44], [-2.05, 1.05], [-2.12, .8]], w: 1.76, belt: .98, roof: 1.45, L: 2.1, bp: -.4, n: 0, liv: 2, bar: [-.55, 1.45] }]; // Guarda Municipal (Onix novo)
-const CK = { AMB: 6, BUS: 7, POL: 8, GM: 9 };
+/* Veículos: modelos low-poly de uso livre (CC0) — Quaternius "Cars Pack" e Rgsdev "Free Low Poly Vehicles Pack" —
+   reescalados para medidas de carros daqui (m_cars.json). Cada tipo traz o modelo detalhado (de perto) e um perfil lateral para o modelo simples (de longe). */
+let CARK = [], CARM = null, carsReq = false; const CK = { AMB: 0, BUS: 0, POL: 0, GM: 0 };
+const CARSTY = { hatch: 5, hatchq: 0, sedan: 1, suv: 2, suvq: 2, pickup: 3, hatchm: 5, van: 6, sedanq: 1, fusca: 4, amb: 6, bus: 7, pol: 8, gm: 9 }; // estilo usado pelo desenho simples de longe
+function b64arr(str, T) { const bin = atob(str), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); }
+function setCarModels(j) { CARM = j; CARK = j.kinds.map(k => ({ ...k, sty: CARSTY[k.id] === undefined ? 5 : CARSTY[k.id] })); const ix = id => Math.max(0, CARK.findIndex(k => k.id === id)); CK.AMB = ix('amb'); CK.BUS = ix('bus'); CK.POL = ix('pol'); CK.GM = ix('gm'); }
 const CARCOL = [[.86, .86, .85], [.86, .86, .85], [.86, .86, .85], [.86, .86, .85], [.64, .65, .67], [.64, .65, .67], [.64, .65, .67], [.45, .46, .48], [.45, .46, .48], [.45, .46, .48], [.08, .08, .09], [.08, .08, .09], [.08, .08, .09], [.55, .07, .06], [.55, .07, .06], [.12, .2, .4], [.6, .55, .45]]; // como a frota brasileira: muito branco, prata, cinza e preto
 let CARS = null, carsOn = true, carMovT = 0, MLY = null; // MLY: objetos de rua detectados nas fotos do Mapillary (ODbL)
-function carLoft(k) { // casco 3D: seções ao longo do carro, lateral arredondada, vidros inclinados para dentro, cantos arredondados e caixas de roda abertas (fundas)
-  const P = k.p, yb0 = P[0][1], W2 = k.w / 2, belt = k.belt, th = k.th || (k.liv === 4 ? .97 : k.liv === 3 ? .9 : .8);
-  const xs = Math.max(...P.map(q => Math.abs(q[0]))), r = k.r || Math.min(.45, W2 * .5), pts0 = [P[1], ...P.slice(2), P[0]];
-  const yTop = x => { let y = -1; for (let i = 0; i + 1 < pts0.length; i++) { const [x0, y0] = pts0[i], [x1, y1] = pts0[i + 1], lo = Math.min(x0, x1), hi = Math.max(x0, x1); if (x < lo - 1e-6 || x > hi + 1e-6) continue; y = Math.max(y, hi - lo < 1e-6 ? Math.max(y0, y1) : y0 + (y1 - y0) * (x - x0) / (x1 - x0)); } return y < 0 ? yb0 + .3 : y; };
-  const hw = x => { const e = Math.abs(x) - (xs - r); return e > 0 ? W2 - r + Math.sqrt(Math.max(0, r * r - e * e)) : W2; }, sm = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
-  const wr = k.wr || .31, axl = k.liv === 4 ? [3.3, -2.9] : [k.L * .62, -k.L * .66], RA = wr + .075, aTop = wr + RA; // arco da caixa de roda
-  // seções: distribuição base (mais densa nas pontas) + seções extras em volta de cada roda para o arco sair redondo
-  let XS = []; const NS0 = LOW ? 11 : 18; for (let i = 0; i < NS0; i++) XS.push(xs * .997 * Math.sin((-1 + 2 * i / (NS0 - 1)) * Math.PI / 2));
-  const offs = LOW ? [-1.1, -.97, -.6, 0, .6, .97, 1.1] : [-1.1, -1, -.88, -.7, -.45, -.16, .16, .45, .7, .88, 1, 1.1];
-  for (const ax of axl) { XS = XS.filter(x => Math.abs(x - ax) > RA * 1.15); for (const o of offs) XS.push(ax + o * RA); }
-  XS = XS.filter(x => Math.abs(x) < xs * .998).sort((p, q) => p - q).filter((x, i, A) => i === 0 || x - A[i - 1] > .012);
-  const NS = XS.length, V = []; let RN = 0;
-  const arch = (x, y) => { for (const ax of axl) { const dx = Math.abs(x - ax), hh = y < wr ? RA : Math.sqrt(Math.max(0, RA * RA - (y - wr) * (y - wr))); if (y < aTop && dx < hh) return true; } return false; };
-  for (let i = 0; i < NS; i++) { const x = XS[i], yt = yTop(x), w = hw(x), yb = yb0 + .07 * sm((Math.abs(x) - xs * .8) / (xs * .2)), cab = yt > belt + .06, bx = cab ? belt : yt - .04;
-    const H = [yb + .12, wr + .1, wr + .2, wr + .28, aTop - .035, aTop + .03, yb + (bx - yb) * .55].sort((p, q) => p - q);
-    for (let j = 0; j < H.length; j++) H[j] = Math.min(Math.max(H[j], yb + .004 * (j + 1), j ? H[j - 1] + .002 : -9), bx - .004 * (H.length - j));
-    const q = [[0, yb + .02], [w * .9, yb], ...H.map(h => [w, h]), [w * .985, bx]];
-    if (cab) { const t1 = .95, h = yt - belt; q.push([w * t1, belt + .03], [w * (t1 + (th - t1) * .55), belt + h * .55], [w * th, yt - .035], [w * th * .72, yt]); }
-    else q.push([w * .93, yt], [w * .78, yt + .012], [w * .58, yt + .02], [w * .32, yt + .026]);
-    q.push([0, yt + .03]);
-    for (const p of q) if (p[0] > w * .5 && arch(x, p[1])) p[0] = Math.min(p[0], w - .26); // caixa de roda: a lateral entra atrás do pneu
-    const Rg = q.concat(q.slice(1, -1).reverse().map(([z, y]) => [-z, y])); RN = Rg.length; for (const [z, y] of Rg) V.push(x, y, z); }
-  const I = []; for (let i = 0; i + 1 < NS; i++) for (let j = 0; j < RN; j++) { const a = i * RN + j, b = i * RN + (j + 1) % RN, c = (i + 1) * RN + (j + 1) % RN, d = (i + 1) * RN + j; I.push(a, b, c, a, c, d); }
-  for (const [si, dir] of [[0, -1], [NS - 1, 1]]) { let cx = 0, cy = 0, cz = 0; const b0 = V.length / 3; for (let j = 0; j < RN; j++) { const o = (si * RN + j) * 3; V.push(V[o], V[o + 1], V[o + 2]); cx += V[o]; cy += V[o + 1]; cz += V[o + 2]; } const ci = V.length / 3; V.push(cx / RN + dir * .02, cy / RN, cz / RN); for (let j = 0; j < RN; j++) { const a = b0 + j, b = b0 + (j + 1) % RN; if (dir > 0) I.push(ci, a, b); else I.push(ci, b, a); } } // tampas: frente e traseira com normal própria
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(V, 3)); g.setIndex(I); g.computeVertexNormals();
-  { let mid = Math.floor(NS / 2); while (mid > 0 && arch(XS[mid], .5)) mid--; const nz = g.attributes.normal.getZ(RN * mid + 5); if (nz < 0) { for (let t = 0; t < I.length; t += 3) { const x = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = x; } g.setIndex(I); g.computeVertexNormals(); } } // normais para fora
-  const parts = [g];
-  if (k.liv !== 4) { let xw = xs; while (xw > -xs && yTop(xw) < belt + .1) xw -= .05; for (const sz of [-1, 1]) parts.push(new THREE.BoxGeometry(.12, .11, .17).translate(xw - .08, belt + .14, sz * (hw(xw) * th + .09))); } // retrovisores
-  if (k.bar) parts.push(new THREE.BoxGeometry(.32, .13, k.w * .72).translate(k.bar[0], k.bar[1] + .07, 0)); // giroflex
-  return { g: mergeGeo(parts), hw };
-}
 function carGeoms() {
   return CARK.map(k => {
+    // de longe: perfil lateral extrudado + discos das rodas
     const sh = new THREE.Shape(k.p.map(([x, y]) => new THREE.Vector2(x, y)));
-    const g = new THREE.ExtrudeGeometry(sh, { depth: k.w - .12, bevelEnabled: true, bevelThickness: .06, bevelSize: .06, bevelSegments: 1, curveSegments: 1 });
-    g.translate(0, 0, -(k.w - .12) / 2); g.computeVertexNormals();
-    const wr = k.wr || .31, wl = []; let gb = g;
-    if (k.bar) { const bar = new THREE.BoxGeometry(.32, .13, k.w * .72).translate(k.bar[0], k.bar[1] + .07, 0); gb = mergeGeo([g, bar]); } // giroflex no teto
-    const axl = k.liv === 4 ? [3.3, -2.9] : [k.L * .62, -k.L * .66];
-    for (const sx of axl) for (const sz of [-1, 1]) { const c = new THREE.CircleGeometry(wr, LOW ? 6 : 8); if (sz < 0) c.rotateY(Math.PI); c.translate(sx, wr, sz * (k.w / 2 - .06 + .005)); wl.push(c); } // só a face de fora da roda (é o que aparece)
-    const wg = mergeGeo(wl);
-    // de perto: casco 3D e rodas com pneu, flanco, aro com furos e cubo
-    const lo = carLoft(k), wn = [], seg = LOW ? 10 : 16;
-    for (const sx of axl) for (const sz of [-1, 1]) { const zc = sz * (lo.hw(sx) - .13), zo = zc + sz * .1, face = gg => { if (sz < 0) gg.rotateY(Math.PI); return gg; };
-      wn.push([new THREE.CylinderGeometry(wr, wr, .2, seg, 1, true).rotateX(Math.PI / 2).translate(sx, wr, zc), [.06, .06, .065]]);
-      { const inn = new THREE.CircleGeometry(wr * .99, seg); if (sz > 0) inn.rotateY(Math.PI); wn.push([inn.translate(sx, wr, zc - sz * .1), [.045, .045, .05]]); } // lado de dentro do pneu (fechado)
-      wn.push([face(new THREE.RingGeometry(wr * .66, wr, seg)).translate(sx, wr, zo), [.085, .085, .09]]);
-      wn.push([face(new THREE.CircleGeometry(wr * .66, seg)).translate(sx, wr, zo - sz * .012), [.6, .61, .64]]);
-      for (let h = 0; h < 5; h++) { const an = h / 5 * 6.2832; wn.push([face(new THREE.CircleGeometry(wr * .14, 6)).translate(sx + Math.cos(an) * wr * .4, wr + Math.sin(an) * wr * .4, zo - sz * .008), [.1, .1, .11]]); }
-      wn.push([face(new THREE.CircleGeometry(wr * .17, 8)).translate(sx, wr, zo - sz * .004), [.28, .28, .3]]); }
-    return { g: gb, wg, k, gN: lo.g, wN: mergeCol(wn), axl, wr };
+    const g = new THREE.ExtrudeGeometry(sh, { depth: k.w - .04, bevelEnabled: false, curveSegments: 1 });
+    g.translate(0, 0, -(k.w - .04) / 2); g.computeVertexNormals();
+    const wr = k.wr, wl = [], axl = k.axl;
+    for (const sx of axl) for (const sz of [-1, 1]) { const c = new THREE.CircleGeometry(wr, LOW ? 6 : 8); if (sz < 0) c.rotateY(Math.PI); c.translate(sx, wr, sz * (k.w / 2 - .06 + .005)); wl.push(c); }
+    // de perto: o modelo 3D (faces planas), com o material de cada face (0 pintura, 1 vidro, 2 plástico, 3 pneu, 4 aro, 5 farol, 6 lanterna, 7 placa, 8/9 giroflex, 11 faixa vermelha)
+    const V = b64arr(k.v, Int16Array), T = b64arr(k.t, Uint16Array), M = b64arr(k.m, Uint8Array), nt = M.length, P = new Float32Array(nt * 9), N = new Float32Array(nt * 9), A = new Float32Array(nt * 3);
+    let pf = [9, -9], pr = [9, -9]; for (let t = 0; t < nt; t++) if (M[t] === 7) for (let c = 0; c < 3; c++) { const i = T[t * 3 + c], x = V[i * 3] / 1000, y = V[i * 3 + 1] / 1000, q = x > 0 ? pf : pr; q[0] = Math.min(q[0], y); q[1] = Math.max(q[1], y); }
+    for (let t = 0; t < nt; t++) { const p = []; for (let c = 0; c < 3; c++) { const i = T[t * 3 + c]; p.push(V[i * 3] / 1000, V[i * 3 + 1] / 1000, V[i * 3 + 2] / 1000); }
+      const ux = p[3] - p[0], uy = p[4] - p[1], uz = p[5] - p[2], vx = p[6] - p[0], vy = p[7] - p[1], vz = p[8] - p[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      for (let c = 0; c < 3; c++) { const o = t * 9 + c * 3; P[o] = p[c * 3]; P[o + 1] = p[c * 3 + 1]; P[o + 2] = p[c * 3 + 2]; N[o] = nx; N[o + 1] = ny; N[o + 2] = nz;
+        let m = M[t]; if (m === 7) { const q = p[c * 3] > 0 ? pf : pr; m = 7 + .4 * cl((p[c * 3 + 1] - q[0]) / Math.max(.01, q[1] - q[0]), 0, 1); } A[t * 3 + c] = m; } } // placa: a fração guarda a altura dentro da placa (faixa azul em cima)
+    const gN = new THREE.BufferGeometry(); gN.setAttribute('position', new THREE.BufferAttribute(P, 3)); gN.setAttribute('normal', new THREE.BufferAttribute(N, 3)); gN.setAttribute('aM', new THREE.BufferAttribute(A, 1));
+    return { g, wg: mergeGeo(wl), k, gN, axl, wr };
   });
 }
 function mergeGeo(list) { let n = 0; for (const g of list) n += g.toNonIndexed().attributes.position.count; const P = new Float32Array(n * 3), N = new Float32Array(n * 3); let o = 0;
@@ -1048,12 +1100,13 @@ function mergeGeo(list) { let n = 0; for (const g of list) n += g.toNonIndexed()
 function initCars() {
   if (CARS) return; const G = carGeoms(); const MAXP = LOW ? 600 : 1500, MAXM = LOW ? 50 : 130;
   const wheelMat = new THREE.MeshLambertMaterial({ color: 0x1b1b1c });
-  const wheelN = new THREE.MeshLambertMaterial({ vertexColors: true }), NN = LOW ? 24 : 60;
-  CARS = { kinds: G.map(({ g, wg, k, gN, wN, axl, wr }, ki) => {
-    const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: carVS, fragmentShader: carFS, uniforms: { ...common(), ...SU, cam: { value: new THREE.Vector3() }, shape: { value: new THREE.Vector4(k.belt, k.roof, k.L, k.bp) }, liv: { value: k.liv || 0 }, kd: { value: ki }, whl: { value: new THREE.Vector3(axl[0], axl[1], wr) } } });
-    const NK = k.liv ? 80 : MAXP + MAXM, NKN = k.liv ? 16 : NN; const body = new THREE.InstancedMesh(g, mat, NK), wh = new THREE.InstancedMesh(wg, wheelMat, NK), bodyN = new THREE.InstancedMesh(gN, mat, NKN), whN = new THREE.InstancedMesh(wN, wheelN, NKN);
-    for (const m of [body, bodyN]) m.setColorAt(0, new THREE.Color(1, 1, 1)); for (const m of [body, wh, bodyN, whN]) { m.layers.enable(1); m.count = 0; m.frustumCulled = false; scene.add(m); }
-    return { body, wh, bodyN, whN, mat, k, list: [], npF: 0, npN: 0 }; }), at: null, lodAt: null, mov: [], MAXM };
+  const NN = LOW ? 24 : 60;
+  CARS = { kinds: G.map(({ g, wg, k, gN, axl, wr }, ki) => {
+    const U = { ...common(), ...SU, cam: { value: new THREE.Vector3() }, shape: { value: new THREE.Vector4(k.belt, k.roof, k.L, k.bp) }, liv: { value: k.liv || 0 }, kd: { value: k.sty }, whl: { value: new THREE.Vector3(axl[0], axl[axl.length - 1], wr) } };
+    const mat = new THREE.ShaderMaterial({ extensions: { derivatives: true }, vertexShader: carVS, fragmentShader: carFS, uniforms: U }), matN = new THREE.ShaderMaterial({ vertexShader: carNVS, fragmentShader: carNFS, uniforms: U });
+    const NK = k.liv ? 80 : MAXP + MAXM, NKN = k.liv ? 16 : NN; const body = new THREE.InstancedMesh(g, mat, NK), wh = new THREE.InstancedMesh(wg, wheelMat, NK), bodyN = new THREE.InstancedMesh(gN, matN, NKN);
+    for (const m of [body, bodyN]) m.setColorAt(0, new THREE.Color(1, 1, 1)); for (const m of [body, wh, bodyN]) { m.layers.enable(1); m.count = 0; m.frustumCulled = false; scene.add(m); }
+    return { body, wh, bodyN, mat, k, list: [], npF: 0, npN: 0 }; }), at: null, lodAt: null, mov: [], MAXM };
   { const bc = document.createElement('canvas'); bc.width = bc.height = 64; const bg = bc.getContext('2d'), gr = bg.createRadialGradient(32, 32, 3, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.78)'); gr.addColorStop(.5, 'rgba(0,0,0,.5)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); bg.fillStyle = gr; bg.fillRect(0, 0, 64, 64);
     CARS.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc), color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), MAXP + MAXM + 200);
     CARS.blob.count = 0; CARS.blob.frustumCulled = false; CARS.blob.renderOrder = 3; scene.add(CARS.blob); } // sombra suave no chão embaixo de cada carro
@@ -1153,7 +1206,7 @@ function carLOD(px, pz, py = 0) { // estacionados perto da câmera usam o modelo
   for (const K of CARS.kinds) { let iF = 0, iN = 0; const capF = K.body.instanceMatrix.count - (K.k.liv ? 40 : CARS.MAXM), capN = K.bodyN.instanceMatrix.count - (K.k.liv ? 6 : 14);
     for (const [x, z, yaw, ci, y] of K.list) { const near = iN < capN && Math.hypot(x - px, z - pz, y - py) < ND; // distância 3D: vista do alto não usa o modelo detalhado if (!near && iF >= capF) continue;
       q.setFromAxisAngle(up, yaw); Mt.compose(p.set(x, y, z), q, s1); const cc = CARCOL[ci]; col.setRGB(cc[0], cc[1], cc[2]);
-      if (near) { K.bodyN.setMatrixAt(iN, Mt); K.whN.setMatrixAt(iN, Mt); K.bodyN.setColorAt(iN, col); iN++; } else { K.body.setMatrixAt(iF, Mt); K.wh.setMatrixAt(iF, Mt); K.body.setColorAt(iF, col); iF++; }
+      if (near) { K.bodyN.setMatrixAt(iN, Mt); K.bodyN.setColorAt(iN, col); iN++; } else { K.body.setMatrixAt(iF, Mt); K.wh.setMatrixAt(iF, Mt); K.body.setColorAt(iF, col); iF++; }
       if (nb < CARS.blob.instanceMatrix.count - CARS.MAXM) { sb.set(K.k.L * 2 + .8, 1, K.k.w + .6); Mt.compose(p.set(x, y + .04, z), q, sb); CARS.blob.setMatrixAt(nb++, Mt); } }
     K.npF = iF; K.npN = iN; }
   CARS.nbP = nb; CARS.lodAt = [px, pz, py];
@@ -1166,19 +1219,21 @@ function moveCars(dt, force) {
     const hw = RW(ROADS.edges[m.e][3]); const a = ptAt(m.e, m.s - 1.2), b = ptAt(m.e, m.s + 1.2); let dx = (b[0] - a[0]) * m.dir, dz = (b[1] - a[1]) * m.dir; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
     const owM = (ROADS._osm && ROADS._osm.get(m.e) || [0])[0]; const off = owM ? (hw >= 5 ? (hsh(m.k, m.col) > .5 ? 1.7 : -1.7) : 0) : hw < 4.5 ? .9 : ROADS.edges[m.e][3] <= 50 ? hw - 3.6 : hw * .5; const x = (a[0] + b[0]) / 2 - dz * off, z = (a[1] + b[1]) / 2 + dx * off;
     const K = CARS.kinds[m.k], y = tY(x, z) + .33; q.setFromAxisAngle(up, Math.atan2(-dz, dx)); Mt.compose(p.set(x, y, z), q, s1); const cc = CARCOL[m.col]; col.setRGB(cc[0], cc[1], cc[2]);
-    if (cntN[m.k] < K.bodyN.instanceMatrix.count && Math.hypot(x - cpx, z - cpz, y - cpy) < ND) { const i = cntN[m.k]++; K.bodyN.setMatrixAt(i, Mt); K.whN.setMatrixAt(i, Mt); K.bodyN.setColorAt(i, col); }
+    if (cntN[m.k] < K.bodyN.instanceMatrix.count && Math.hypot(x - cpx, z - cpz, y - cpy) < ND) { const i = cntN[m.k]++; K.bodyN.setMatrixAt(i, Mt); K.bodyN.setColorAt(i, col); }
     else { const i = cntF[m.k]++; if (i >= K.body.instanceMatrix.count) continue; K.body.setMatrixAt(i, Mt); K.wh.setMatrixAt(i, Mt); K.body.setColorAt(i, col); }
     if (nb < CARS.blob.instanceMatrix.count) { sb.set(K.k.L * 2 + .8, 1, K.k.w + .6); Mt.compose(p.set(x, y + .04, z), q, sb); CARS.blob.setMatrixAt(nb++, Mt); } }
-  CARS.kinds.forEach((K, k) => { K.body.count = K.wh.count = cntF[k]; K.bodyN.count = K.whN.count = cntN[k]; for (const mm of [K.body, K.wh, K.bodyN, K.whN]) mm.instanceMatrix.needsUpdate = true; for (const mm of [K.body, K.bodyN]) if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
+  CARS.kinds.forEach((K, k) => { K.body.count = K.wh.count = cntF[k]; K.bodyN.count = cntN[k]; for (const mm of [K.body, K.wh, K.bodyN]) mm.instanceMatrix.needsUpdate = true; for (const mm of [K.body, K.bodyN]) if (mm.instanceColor) mm.instanceColor.needsUpdate = true; });
   CARS.blob.count = nb; CARS.blob.instanceMatrix.needsUpdate = true;
 }
 function carsStep(dt) { // devolve true se precisa redesenhar
-  const close = street || V.dist < 900; if (CARS) { const fv = !!(street || V.dist < 500) && BASE === 'sat'; CARS.poles.visible = fv; if (CARS.wires) CARS.wires.visible = !!(street || V.dist < 170) && BASE === 'sat'; for (const k of ['trafo', 'lamps', 'lpole', 'spost', 'sig', 'sig2', 'bus', 'stop']) if (CARS[k]) CARS[k].visible = fv; if (CARS.sface) for (const m of CARS.sface) m.visible = fv; if (CARS.misc) for (const k in CARS.misc) CARS.misc[k].visible = fv; } if (!carsOn || !close || BASE !== 'sat') { if (CARS) { for (const K of CARS.kinds) { K.body.visible = K.wh.visible = K.bodyN.visible = K.whN.visible = false; } CARS.blob.visible = false; } return false; }
-  if (!ROADS) { roadsNear(); return false; } if (!CARS) initCars();
+  const close = street || V.dist < 900; if (CARS) { const fv = !!(street || V.dist < 500) && BASE === 'sat'; CARS.poles.visible = fv; if (CARS.wires) CARS.wires.visible = !!(street || V.dist < 170) && BASE === 'sat'; for (const k of ['trafo', 'lamps', 'lpole', 'spost', 'sig', 'sig2', 'bus', 'stop']) if (CARS[k]) CARS[k].visible = fv; if (CARS.sface) for (const m of CARS.sface) m.visible = fv; if (CARS.misc) for (const k in CARS.misc) CARS.misc[k].visible = fv; } if (!carsOn || !close || BASE !== 'sat') { if (CARS) { for (const K of CARS.kinds) { K.body.visible = K.wh.visible = K.bodyN.visible = false; } CARS.blob.visible = false; } return false; }
+  if (!ROADS) { roadsNear(); return false; }
+  if (!CARM) { if (!carsReq) { carsReq = true; loadJSON('m_cars.json').then(j => { setCarModels(j); dirty = true; }).catch(() => { }); } return false; }
+  if (!CARS) initCars();
   const cx = street ? street.x : ctl.target.x, cz = street ? street.z : ctl.target.z;
   if (!CARS.at || Math.hypot(CARS.at[0] - cx, CARS.at[1] - cz) > 220) placeCars(cx, cz);
   if (!CARS.lodAt || Math.hypot(CARS.lodAt[0] - cam.position.x, CARS.lodAt[1] - cam.position.z, CARS.lodAt[2] - cam.position.y) > 12) carLOD(cam.position.x, cam.position.z, cam.position.y);
-  for (const K of CARS.kinds) { K.body.visible = K.wh.visible = K.bodyN.visible = K.whN.visible = true; K.mat.uniforms.cam.value.copy(cam.position); } CARS.blob.visible = true;
+  for (const K of CARS.kinds) { K.body.visible = K.wh.visible = K.bodyN.visible = true; K.mat.uniforms.cam.value.copy(cam.position); } CARS.blob.visible = true;
   if (reduce) return false; carMovT += dt; if (carMovT < 1 / 30) return false; moveCars(carMovT); carMovT = 0; return true;
 }
 
@@ -1545,7 +1600,7 @@ async function buildBlock(buf, bkey) { const wc = (WCOL && bkey && WCOL[bkey]) |
   for (const r of roofs.values()) {
     const t = tiles.get(r.i + ',' + r.j); if (!t) continue;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(r.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(r.n, 3)); g.setAttribute('aP', new THREE.Float32BufferAttribute(r.a, 1)); g.computeBoundingSphere();
-    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, extensions: { derivatives: true }, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { dtex: DTEX, sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU } });
+    const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, extensions: { derivatives: true }, vertexShader: roofVS, fragmentShader: roofFS, uniforms: { tTile: TX.tile, tFibro: TX.fibro, tMetal: TX.metal, tConc: TX.conc, matOn: MATON, sun: t.u.sun, fogC: t.u.fogC, fogD: t.u.fogD, wet: t.u.wet, tex: t.u.tex, rect: t.u.rect, org: { value: new THREE.Vector2(t.tx, t.tz) }, T: { value: META.tile }, ...SU } });
     const m = new THREE.Mesh(g, mat); m.layers.enable(1); m.userData.kind = 'b'; m.userData.tile = r.i + ',' + r.j; grp.add(m);
   }
   // árvores, separadas por ladrilho para mostrar só as próximas
@@ -1712,10 +1767,30 @@ function bindActs() { const a = $('mcard').querySelector('.acts'); if (a && MLY_
 
 /* ---------- rotas (desviando de ruas alagadas) ---------- */
 let RG = null, routeMesh = null, rState = { from: null, to: null, mode: 'car', avoid: true, pickMode: false };
-async function loadRoads() { if (ROADS) return; const [rj, oj, mj] = await Promise.all([loadJSON('m_roads.json'), loadJSON('m_osm.json').catch(() => null), loadJSON('m_mly.json').catch(() => null)]); MLY = mj; ROADS = rj; if (oj) { ROADS._osm = new Map(oj.e.map(r => [r[0], [r[1], r[2], r[3]]])); ROADS._pts = oj; } const n = ROADS.nodes.length / 2; RG = Array.from({ length: n }, () => []); ROADS.edges.forEach((e, i) => { RG[e[0]].push(i); RG[e[1]].push(i); });
-  // esquinas: faixas pintadas e calçada param antes do cruzamento (largura da rua que cruza + calçada)
-  const SWW = c => c >= 25 && c < 70 ? (c >= 40 ? 3 : 2.3) : 0; const clr = (ei, nd) => { const L = RG[nd]; if (L.length < 3) return 0; let m = 0; for (const o of L) { if (o === ei) continue; const c = ROADS.edges[o][3]; if (c < 15) continue; m = Math.max(m, RW(c) + SWW(c) + .4); } return m; };
-  ROADS.edges.forEach((e, i) => { e._c0 = clr(i, e[0]); e._c1 = clr(i, e[1]); });
+/* Ruas: m_rs.json diz, para cada trecho, 0 = rua urbana (asfalto + calçada dos dois lados), 1 = asfalto sem calçada (rodovia, estrada), 2 = estrada de chão fora da cidade.
+   Esquinas: em cada cruzamento, a calçada de uma rua encontra a da outra num canto com meio-fio (antes ficava um buraco). */
+const SWOF = ei => { const c = ROADS.edges[ei][3]; if (c < 15 || c >= 70) return 0; const code = ROADS._rs ? ROADS._rs[ei] : (c >= 25 ? 0 : 1); return code !== 0 ? 0 : c >= 40 ? 3 : c >= 25 ? 2.3 : 1.6; };
+const SURF = ei => ROADS._rs ? (ROADS._rs[ei] === 2 ? 2 : 0) : (ROADS._osm && ROADS._osm.get(ei) || [0, 0, -1])[2];
+function endAt(ei, end, s) { // ponto e direção (saindo do cruzamento) a s metros da ponta `end` (0 = início, 1 = fim) do trecho
+  const E = edgeGeom(ei), L = E._c[E._c.length - 1], d = end ? L - s : s, a = ptAt(ei, d - .6), b = ptAt(ei, d + .6); let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; if (end) { dx = -dx; dz = -dz; } const p = ptAt(ei, d); return [p[0], p[1], dx, dz]; }
+function junctions() {
+  const E = ROADS.edges, nN = ROADS.nodes.length / 2, X = (ax, az, bx, bz) => ax * bz - az * bx; ROADS._corn = new Map(); for (const e of E) { e._c0 = 0; e._c1 = 0; }
+  const inter = (px, pz, dx, dz, qx, qz, ex, ez) => { const den = X(dx, dz, ex, ez); if (Math.abs(den) < 1e-6) return null; const t = X(qx - px, qz - pz, ex, ez) / den; return [px + dx * t, pz + dz * t]; };
+  for (let nd = 0; nd < nN; nd++) { const L = RG[nd].filter(ei => RW(E[ei][3]) > 0); if (L.length < 3) continue; const nx = ROADS.nodes[nd * 2], nz = ROADS.nodes[nd * 2 + 1];
+    const arms = L.map(ei => { const e = E[ei], end = e[0] === nd ? 0 : 1, len = edgeGeom(ei)._c[e._c.length - 1], q = endAt(ei, end, Math.min(10, len * .45)); let dx = q[0] - nx, dz = q[1] - nz; const l = Math.hypot(dx, dz) || 1; return { ei, end, len, dx: dx / l, dz: dz / l, th: Math.atan2(dz, dx), hw: RW(e[3]), sw: SWOF(ei), c: 0 }; }).sort((p, q) => p.th - q.th);
+    const cs = [];
+    for (let i = 0; i < arms.length; i++) { const A = arms[i], B = arms[(i + 1) % arms.length]; if (A === B) continue; let dth = B.th - A.th; if (dth <= 0) dth += 2 * Math.PI; if (dth < .42) continue; // bifurcação muito fechada: sem canto
+      // lado esquerdo (n+) de A e lado direito (n-) de B, olhando do cruzamento para fora
+      const an = [-A.dz, A.dx], bn = [B.dz, -B.dx], straight = dth > 2.7; let K = null, M = null;
+      if (!straight) { K = inter(nx + an[0] * A.hw, nz + an[1] * A.hw, A.dx, A.dz, nx + bn[0] * B.hw, nz + bn[1] * B.hw, B.dx, B.dz); M = inter(nx + an[0] * (A.hw + A.sw), nz + an[1] * (A.hw + A.sw), A.dx, A.dz, nx + bn[0] * (B.hw + B.sw), nz + bn[1] * (B.hw + B.sw), B.dx, B.dz);
+        if (!K || !M || Math.hypot(M[0] - nx, M[1] - nz) > 30) { K = M = null; } }
+      let ca = 0, cb = 0; if (K) { ca = (M[0] - nx) * A.dx + (M[1] - nz) * A.dz + .2; cb = (M[0] - nx) * B.dx + (M[1] - nz) * B.dz + .2; if (ca < 0 || cb < 0) continue; A.c = Math.max(A.c, ca); B.c = Math.max(B.c, cb); }
+      cs.push({ A, B, K, M, ca, cb }); }
+    for (const A of arms) { A.c = Math.max(0, Math.min(A.c, A.len * .5 - .3, 24)); const e = E[A.ei]; if (A.end) e._c1 = A.c; else e._c0 = A.c; }
+    ROADS._corn.set(nd, cs.filter(({ A, B, ca, cb }) => ca <= A.c + .05 && cb <= B.c + .05).map(({ A, B, K, M }) => ({ a: [A.ei, A.end, A.hw, A.sw, A.c], b: [B.ei, B.end, B.hw, B.sw, B.c], K, M }))); }
+}
+async function loadRoads() { if (ROADS) return; const [rj, oj, mj, rs] = await Promise.all([loadJSON('m_roads.json'), loadJSON('m_osm.json').catch(() => null), loadJSON('m_mly.json').catch(() => null), loadJSON('m_rs.json').catch(() => null)]); MLY = mj; ROADS = rj; ROADS._rs = rs; if (oj) { ROADS._osm = new Map(oj.e.map(r => [r[0], [r[1], r[2], r[3]]])); ROADS._pts = oj; } const n = ROADS.nodes.length / 2; RG = Array.from({ length: n }, () => []); ROADS.edges.forEach((e, i) => { RG[e[0]].push(i); RG[e[1]].push(i); });
+  junctions();
   if (MLY && MLY.z && ROADS._pts) ROADS._pts.cx = ROADS._pts.cx.concat(MLY.z); // faixas de pedestre vistas nas fotos do Mapillary
   const comp = car => { const C = new Int32Array(n).fill(-1); let best = 0, bc = -1, c = 0; for (let s0 = 0; s0 < n; s0++) { if (C[s0] >= 0 || !RG[s0].length) continue; const st = [s0]; C[s0] = c; let k = 0; while (st.length) { const u = st.pop(); k++; for (const ei of RG[u]) { const e = ROADS.edges[ei]; if (car && e[3] <= 5) continue; const v = e[0] === u ? e[1] : e[0]; if (C[v] < 0) { C[v] = c; st.push(v); } } } if (k > best) { best = k; bc = c; } c++; } return [C, bc]; };
   [COMP, MAINC] = comp(false); [COMPC, MAINCC] = comp(true); }
@@ -2075,6 +2150,6 @@ function loop(now) {
   labT2 += dt; if (labDirty && labT2 > (interacting ? .2 : .08)) { labT2 = 0; labDirty = false; updateLabels(); }
   requestAnimationFrame(loop);
 }
-window.__MAPA_DBG = () => ({ SU, progs: () => R.info.programs.map(p => [p.name, p.cacheKey.slice(0, 60), p.diagnostics ? p.diagnostics.runnable : "ok", p.diagnostics ? (p.diagnostics.fragmentShader.log || "").slice(0, 300) : ""]), carsInfo: () => CARS.kinds.map(K => [K.k.liv || 0, K.body.count, K.bodyN.count]), bench: (n = 10) => { const g = R.getContext(), px = new Uint8Array(4); R.render(scene, cam); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const t = performance.now(); for (let i = 0; i < n; i++) { R.render(scene, cam); } g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const info = R.info.render; return { ms: (performance.now() - t) / n, calls: info.calls, tris: info.triangles }; }, get CARS() { return CARS; }, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
+window.__MAPA_DBG = () => ({ SU, exitStreet, TX, hAt, progs: () => R.info.programs.map(p => [p.name, p.cacheKey.slice(0, 60), p.diagnostics ? p.diagnostics.runnable : "ok", p.diagnostics ? (p.diagnostics.fragmentShader.log || "").slice(0, 300) : ""]), carsInfo: () => CARS.kinds.map(K => [K.k.liv || 0, K.body.count, K.bodyN.count]), bench: (n = 10) => { const g = R.getContext(), px = new Uint8Array(4); R.render(scene, cam); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const t = performance.now(); for (let i = 0; i < n; i++) { R.render(scene, cam); } g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); const info = R.info.render; return { ms: (performance.now() - t) / n, calls: info.calls, tris: info.triangles }; }, get CARS() { return CARS; }, mlyNear, openPhotos, get MLY_ON() { return MLY_ON; }, stp: (x, z, yaw, pitch) => { if (street) { Object.assign(street, { x, z, yaw, pitch, e: null, walk: null, idle: -1e9 }); dirty = true; } }, get skateGrp() { return skateGrp; }, PLz: () => skatePlane(), get SHD() { return SHD; }, get SIGNS() { return SIGNS; }, buildSigns, BLDS, V, sync: () => { sync(); dirty = true; }, scene, wallMat, rState, loadRoads, nearestNode, dijkstra, get ROADS() { return ROADS; }, get RG() { return RG; }, cam, ctl, flyTo, selectPlace, doSearch, pickResult, enterStreet, setLevelMode, setLevel: v => { level = v; showLevel(); refreshTiles(); dirty = true; }, get level() { return level; } });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
