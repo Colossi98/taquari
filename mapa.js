@@ -540,7 +540,8 @@ async function init() {
   window.addEventListener('resize', () => { if (active) { setHH(); resize(); } });
   new ResizeObserver(() => active && resize()).observe($('mapa'));
   resize(); wire();
-  fetch('live.json').then(r => r.ok ? r.json() : null).then(l => { LIVE = l; setLevelMode('0'); initRain(); }).catch(() => { setLevelMode('0'); showChip(); });
+  (window.TAQ_LIVEP || fetch('live.json').then(r => r.ok ? r.json() : null)).then(l => { LIVE = l; setLevelMode('0'); initRain(); }).catch(() => { setLevelMode('0'); showChip(); });
+  window.addEventListener('taq-live', e => { LIVE = e.detail; if (levelMode !== 'sim') { level = levelFor(levelMode); showLevel(); } }); // chegaram dados novos com a página aberta (site)
   updateLOD(true);
   await ensureBlocksNear(true);
   prog(1, 'Pronto'); setTimeout(() => $('mload').hidden = true, 250);
@@ -1786,6 +1787,9 @@ const PREVLV = () => { const P = window.TAQ?.prev?.(); return P; };
 function nowLevel() { const P = PREVLV(); if (P) return P.st.last; const o = LIVE?.obs?.find(o => o.code === '86879300'); return o ? o.last : 13; }
 function levelFor(v) { if (v === 'sim') return level; if (v === '0') return nowLevel(); const P = PREVLV(); return P ? P.days[+v].p50 : nowLevel(); }
 const stTxt = h => h >= 19 ? ['inundação', '#c5221f'] : h >= 17 ? ['alerta', '#e37400'] : h >= 15 ? ['atenção', '#b06000'] : ['normal', '#188038'];
+function measTxt() { // "Medido agora" só vale se a medição for recente; senão diz de quando é
+  const o = PREVLV()?.st || LIVE?.obs?.find(o => o.code === '86879300'); if (!o || !o.last_t) return 'Medido agora (ANA)';
+  const t = new Date(o.last_t), p2 = n => String(n).padStart(2, '0'); return (Date.now() - t) / 36e5 < 6 ? 'Medido agora (ANA)' : `Medido em ${p2(t.getDate())}/${p2(t.getMonth() + 1)} às ${p2(t.getHours())}h (ANA) · dado antigo`; }
 function setLevelMode(v) {
   levelMode = v; $('mlseg').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
   $('msim').hidden = v !== 'sim'; $('mlt2').textContent = v === 'sim' ? 'Simulação · rio em Lajeado' : 'Rio Taquari em Lajeado';
@@ -1795,7 +1799,7 @@ function setLevelMode(v) {
 function showLevel() {
   const [s, c] = stTxt(level); $('mlv').textContent = nf(level, 2) + ' m'; $('mlv').style.color = c;
   const n = BLDS.length ? countFlooded() : null;
-  $('mlinfo').textContent = (levelMode === 'sim' ? 'Na simulação' : levelMode === '0' ? 'Medido agora (ANA)' : 'Previsão mais provável') + ' · ' + s + (n != null && level >= 17 ? ` · cerca de ${n.toLocaleString('pt-BR')} prédios com água na base` : '');
+  $('mlinfo').textContent = (levelMode === 'sim' ? 'Na simulação' : levelMode === '0' ? measTxt() : 'Previsão mais provável') + ' · ' + s + (n != null && level >= 17 ? ` · cerca de ${n.toLocaleString('pt-BR')} prédios com água na base` : '');
   if (waterMat) { waterMat.uniforms.level.value = level; if (tiles.size) updateLOD(); dirty = true; }
   if (cardRefresh) cardRefresh();
 }
@@ -2121,7 +2125,8 @@ async function liveRadar() { // só roda quando o site está hospedado fora do C
 }
 function showChip(live) {
   const c = $('mchip'); if (!RF.length) { c.hidden = false; c.innerHTML = '<i>🌧</i> Bacia · onde chove'; return; }
-  const t = RF[RF.length - 1].t; c.hidden = false;
+  const t = RF[RF.length - 1].t, oldR = (Date.now() - t) / 36e5 > 3.5, p2 = n => String(n).padStart(2, '0'); c.hidden = false;
+  if (oldR) { rainNow = 0; c.innerHTML = `<i>⛅</i> Radar antigo <span style="color:#5f6368;font-weight:500">· de ${p2(t.getDate())}/${p2(t.getMonth() + 1)} às ${hhmm(t)}</span>`; return; } // não mostra como "agora" uma chuva de horas atrás
   c.innerHTML = `<i>${rainNow >= .2 ? '🌧' : '⛅'}</i> Lajeado: ${rword(rainNow)}${rainNow >= .2 ? ` · ${nf(rainNow, rainNow < 10 ? 1 : 0)} mm/h` : ''} <span style="color:#5f6368;font-weight:500">· radar ${hhmm(t)}${live ? ' · ao vivo' : ''}</span>`;
 }
 async function openBasin() {

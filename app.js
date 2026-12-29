@@ -552,6 +552,7 @@ const pdate = iso => new Date(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice
 const dm = d => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
 const hm = d => String(d.getHours()).padStart(2, '0') + 'h' + String(d.getMinutes()).padStart(2, '0');
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const dayOff = d => { const n = new Date(); return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5); }; // dias de hoje até a data (negativo = já passou)
 const RMULT = [[0.6, .1], [0.8, .2], [1, .3], [1.25, .2], [1.6, .13], [2.2, .07]];
 const pct = p => p < 0.03 ? 'menos de 3%' : Math.round(p * 100) + '%';
 const STATUS_TXT = h => h >= 19 ? 'acima da cota de inundação' : h >= 17 ? 'na cota de alerta' : h >= 15 ? 'na cota de atenção' : 'no nível normal';
@@ -580,7 +581,7 @@ function buildPrev() {
     const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + d);
     let rL = 0, rS = 0; for (let t = a; t < b; t++) { rL += rain[7][t] || 0; let s = 0; for (let u = 0; u < 7; u++) s += (rain[u][t] || 0) * M.UNITS[u].A; rS += s / (At - M.UNITS[7].A); }
     const p19 = mx.reduce((s, [v, w]) => s + (v >= 19 ? w : 0), 0), p17 = mx.reduce((s, [v, w]) => s + (v >= 17 ? w : 0), 0);
-    days.push({ d, date, p10: wq(mx, .1), p50: wq(mx, .5), p90: wq(mx, .9), p19, p17, rL, rS, lbl: d === 0 ? 'hoje' : d === 1 ? 'amanhã' : WD[date.getDay()] + ', ' + dm(date) });
+    days.push({ d, date, p10: wq(mx, .1), p50: wq(mx, .5), p90: wq(mx, .9), p19, p17, rL, rS, lbl: dayOff(date) === 0 ? 'hoje' : dayOff(date) === 1 ? 'amanhã' : WD[date.getDay()] + ', ' + dm(date) });
   }
   days[0].p50 = Math.max(days[0].p50, h0); days[0].p10 = Math.min(days[0].p10, h0);
   const med = new Float32Array(T), lo = new Float32Array(T), hi = new Float32Array(T);
@@ -597,25 +598,27 @@ function renderPrev() {
   const trs = Math.abs(st.trend) < 1 ? 'estável' : (st.trend > 0 ? 'subindo ' : 'baixando ') + nf(Math.abs(st.trend), 0) + ' cm por hora';
   const toFlood = 19 - st.last, today = lt.toDateString() === new Date().toDateString();
   $('pv-hero').style.setProperty('--c', col);
-  $('pv-hero').innerHTML = `<small>Agora, na régua da ponte · medido ${today ? 'hoje' : 'em ' + dm(lt)} às ${hm(lt)}</small>
+  const up = pdate(LIVE.updated), ageH = (Date.now() - up) / 36e5, old = ageH > 6;
+  const oldTxt = old ? `<p style="margin:0 0 10px;padding:9px 12px;border-radius:10px;border:1px solid #e37400;background:rgba(227,116,0,.16)"><b>Dados desatualizados.</b> A última atualização foi em ${dm(up)} às ${hm(up)}, há ${ageH < 48 ? Math.round(ageH) + ' horas' : Math.round(ageH / 24) + ' dias'}. O nível e a previsão abaixo são daquela hora; os dias que já passaram aparecem apagados.</p>` : '';
+  $('pv-hero').innerHTML = `${oldTxt}<small>${old ? 'Última medição na régua da ponte' : 'Agora, na régua da ponte'} · medido ${today ? 'hoje' : 'em ' + dm(lt)} às ${hm(lt)}</small>
    <div class="lvl">${nf(st.last, 2)} m</div><span class="pill" style="--c:${col}">${stx}</span><span class="tr">${trs}</span>
    <p>${toFlood > 0 ? `O rio está ${STATUS_TXT(st.last)}. Faltam <b>${nf(toFlood, 1)} m</b> para a cota de inundação (19 m).` : `<b>O rio está ${nf(-toFlood, 1)} m acima da cota de inundação.</b> Siga as orientações da Defesa Civil (199).`} Nos últimos 7 dias choveu, em média, ${nf(Q.r7, 0)} mm nos postos da bacia.</p>`;
   const worst = Q.days.reduce((a, d) => d.p90 > a.p90 ? d : a, Q.days[0]), peak = Q.days.reduce((a, d) => d.p50 > a.p50 ? d : a, Q.days[0]);
   const [vt, vc] = Q.p7 < 0.05 ? ['Sem previsão de enchente nos próximos 7 dias', 'var(--ok)'] : Q.p7 < 0.2 ? ['Risco baixo de enchente nos próximos 7 dias', 'var(--yel)'] : Q.p7 < 0.5 ? ['Enchente possível nos próximos dias', 'var(--org)'] : ['Enchente provável nos próximos dias', 'var(--red)'];
   $('pv-verdict').style.setProperty('--c', vc);
-  $('pv-verdict').innerHTML = `<b class="vt">${vt}</b>${peak.p50 > st.last + 0.4 ? `O rio deve subir até cerca de <b>${nf(peak.p50, 1)} m</b> (${peak.lbl}).` : 'O rio deve ficar perto do nível de agora.'} ${worst.p90 >= 16 ? `No pior cenário, chega a ${nf(worst.p90, 1)} m (${worst.lbl}).` : ''} Chance de passar de 19 m: <b>${pct(Q.p7)}</b>.`;
+  $('pv-verdict').innerHTML = `<b class="vt">${old ? 'Previsão antiga, feita em ' + dm(up) + ': ' + vt.charAt(0).toLowerCase() + vt.slice(1).replace('nos próximos 7 dias', 'nos 7 dias seguintes').replace('nos próximos dias', 'nos dias seguintes') : vt}</b>${peak.p50 > st.last + 0.4 ? `O rio deve subir até cerca de <b>${nf(peak.p50, 1)} m</b> (${peak.lbl}).` : 'O rio deve ficar perto do nível de agora.'} ${worst.p90 >= 16 ? `No pior cenário, chega a ${nf(worst.p90, 1)} m (${worst.lbl}).` : ''} Chance de passar de 19 m: <b>${pct(Q.p7)}</b>.`;
   const maxR = Math.max(20, ...Q.days.map(d => Math.max(d.rL, d.rS)));
-  const dname = (d, i) => i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : cap(WDs[d.date.getDay()]);
+  const dname = d => { const k = dayOff(d.date); return k === 0 ? 'Hoje' : k === 1 ? 'Amanhã' : k === -1 ? 'Ontem' : cap(WDs[d.date.getDay()]); };
   $('pv-days').innerHTML = Q.days.map((d, i) => {
     const v = d[S.pmode], [s2, c2] = status(v), prev = i ? Q.days[i - 1].p50 : st.last, ch = d.p50 - prev;
     const mv = Math.abs(ch) < 0.3 ? 'fica estável' : ch > 0 ? (ch > 2 ? 'sobe bastante' : 'sobe um pouco') : (ch < -2 ? 'baixa bastante' : 'baixa um pouco');
     const risk = d.p19 >= 0.2 ? ` <b style="color:var(--red)">Risco de enchente: ${pct(d.p19)}.</b>` : d.p17 >= 0.2 ? ' Pode chegar à cota de alerta.' : '';
     const txt = `${cap(rainWord(d.rS))} na Serra${d.rS >= 1 ? ` (${nf(d.rS, 0)} mm)` : ''}, ${rainWord(d.rL)} em Lajeado${d.rL >= 1 ? ` (${nf(d.rL, 0)} mm)` : ''}. O rio ${mv}: entre ${nf(d.p10, 1)} e ${nf(d.p90, 1)} m.${risk}`;
-    return `<button class="dl" data-d="${i}" aria-pressed="${i === selDay}"><span class="dn">${dname(d, i)}<small>${dm(d.date)}</small></span>
+    return `<button class="dl" data-d="${i}" aria-pressed="${i === selDay}"${dayOff(d.date) < 0 ? ' style="opacity:.5"' : ''}><span class="dn">${dname(d)}<small>${dm(d.date)}${dayOff(d.date) < 0 ? ' · já passou' : ''}</small></span>
      <span class="rb2"><div><span>Serra</span><i style="width:${cl(d.rS / maxR) * 100}%"></i><em>${nf(d.rS, 0)} mm</em></div><div><span>Lajeado</span><i style="width:${cl(d.rL / maxR) * 100}%"></i><em>${nf(d.rL, 0)} mm</em></div></span>
      <span class="lv" style="color:${c2}">${nf(v, 1)} m<br><span class="pill" style="--c:${c2}">${s2}</span></span><span class="tx">${txt}</span></button>`;
   }).join('');
-  $('daystrip').innerHTML = Q.days.map((d, i) => { const v = d[S.pmode]; return `<button data-d="${i}" aria-pressed="${i === selDay}"><b><i style="background:${status(v)[1]}"></i>${dname(d, i)} · ${nf(v, 1)} m</b><small>${dm(d.date)} · chuva ${nf(d.rL, 0)} mm</small></button>`; }).join('');
+  $('daystrip').innerHTML = Q.days.map((d, i) => { const v = d[S.pmode]; return `<button data-d="${i}" aria-pressed="${i === selDay}"><b><i style="background:${status(v)[1]}"></i>${dname(d)} · ${nf(v, 1)} m</b><small>${dm(d.date)} · chuva ${nf(d.rL, 0)} mm</small></button>`; }).join('');
   const TRAV = { 'Passo Tainhas': '~2,5 dias', 'RS-122': '~2 dias', 'Linha José Júlio': '~12 h', 'Passo Carreiro': '~1 dia', 'Linha Colombo': '~15 h', 'Santa Tereza': '~10 h', 'Muçum': '~8 h', 'Encantado': '~6 h' };
   $('pv-up').innerHTML = LIVE.obs.filter(o => o.code !== '86879300').map(o => {
     const t = Math.abs(o.trend) < 1 ? 'estável' : (o.trend > 0 ? '▲ subindo ' : '▼ baixando ') + nf(Math.abs(o.trend), 0) + ' cm/h';
@@ -625,7 +628,6 @@ function renderPrev() {
   const g = Q.g45, last = LIVE.members.time[LIVE.members.time.length - 1];
   $('pv-long').innerHTML = g ? `De ${dm(new Date(Q.start.getFullYear(), Q.start.getMonth(), Q.start.getDate() + 7))} até ${dm(pdate(last + 'T00'))}, ${g.k} de ${g.n} cenários do modelo global GloFAS levam Lajeado acima de 19 m: chance de cerca de <b>${pct(g.p19)}</b>. Serve como tendência, não como previsão do dia.` : '';
   $('pv-clima').textContent = LIVE.clima.txt + ' Fonte: ' + LIVE.clima.src + '.';
-  const up = pdate(LIVE.updated);
   $('pv-src').textContent = `Dados de ${dm(up)} às ${hm(up)}. Nível e chuva medidos: ANA (telemetria). Chuva prevista: MET Norway. Nível previsto: modelo deste app em ${RMULT.length * 3} cenários, partindo do nível medido agora. Não é alerta oficial: em caso de risco, siga o SGB (SACE Taquari) e a Defesa Civil (199).`;
   drawPrev();
 }
@@ -660,7 +662,7 @@ function hudPrev() {
   if (!PREV) return; const d = PREV.days[selDay], v = d[S.pmode], [s2, c2] = status(v);
   document.querySelector('#hud-level small').textContent = S.pmode === 'p90' ? 'Rio no pior cenário' : selDay === 0 ? 'Rio Taquari em Lajeado' : 'Rio, mais provável';
   $('h-level').textContent = nf(v, 2) + ' m'; $('h-level').style.color = c2; $('h-status').textContent = s2; $('h-status').style.color = c2;
-  $('h-fcl').textContent = 'Dia no mapa'; $('h-fc').textContent = selDay === 0 ? 'Hoje, ' + dm(d.date) : cap(d.lbl);
+  $('h-fcl').textContent = 'Dia no mapa'; $('h-fc').textContent = dayOff(d.date) === 0 ? 'Hoje, ' + dm(d.date) : dayOff(d.date) === 1 ? 'Amanhã, ' + dm(d.date) : cap(WD[d.date.getDay()]) + ', ' + dm(d.date);
   $('h-rain').textContent = nf(d.rL, 0) + ' mm em Lajeado'; document.querySelector('#h-rain').previousElementSibling.textContent = 'Chuva no dia';
 }
 
@@ -899,7 +901,12 @@ function fillStatic() {
   outBI(); outCity(); qsBuild();
 }
 const addrP = fetch('addr.json').then(r => r.ok ? r.json() : null).catch(() => null);
-const liveP = fetch('live.json').then(r => r.ok ? r.json() : null).catch(() => null);
+/* Dados do dia (nível medido, chuva prevista, cenários). No app do Claude vêm do live.json ao lado da página, trocado por uma tarefa agendada.
+   No site (GitHub Pages) vêm do ramo "dados" do repositório, refeito de hora em hora por uma rotina gratuita do GitHub; vale o mais novo dos dois. */
+const LIVE_URL = window.TAQ_LIVE_URL || (() => { const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i), rp = location.pathname.split('/').filter(Boolean)[0]; return m && rp ? `https://raw.githubusercontent.com/${m[1]}/${rp}/dados/live.json` : null; })();
+const getLive = () => { const loc = () => fetch('live.json').then(r => r.ok ? r.json() : null).catch(() => null); if (!LIVE_URL) return loc();
+  return Promise.all([fetch(LIVE_URL + '?t=' + Math.floor(Date.now() / 3e5), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null), loc()]).then(([a, b]) => !a || !a.obs ? b : !b || !b.updated || a.updated >= b.updated ? a : b); };
+const liveP = window.TAQ_LIVEP = getLive();
 Promise.all([loadJSON('params.json'), loadJSON('basin_meta.json'), loadJSON('cities.json'), loadJSON('rivers.json'), loadJSON('city_meta.json'),
   loadImg('basin_h.webp'), loadImg('basin_lab.webp'), loadImg('basin_tex_s.webp'), loadImg('city_a.webp'), loadImg('city_b.webp'), loadImg('city_c.webp'), loadImg('city_tex0_s.webp'), loadImg('city_tex1_s.webp')])
   .then(([p, bm, cs, rv, cm, bh, bl, bt, ca, cb, cc, ct0, ct1]) => {
@@ -911,7 +918,9 @@ Promise.all([loadJSON('params.json'), loadJSON('basin_meta.json'), loadJSON('cit
     scenario('mai24'); markScen();
     if (saved && saved.sched) { try { saved.sched.forEach((a, u) => a.forEach((v, t) => S.sched[u][t] = v)); S.theta = saved.theta; S.scen = saved.scen || ''; S.h0 = saved.h0 ?? null; syncSoil(); recompute(); markScen(); setT(saved.t || 0); setTab(saved.tab && TABS.includes(saved.tab) ? saved.tab : 'prev'); } catch (e) { setTab('prev'); } }
     else setTab('prev');
-    liveP.then(l => { LIVE = l; buildPrev(); qsLive(); if (PREV && S.scen === 'mai24' && S.tab === 'prev') { scenario('hoje'); markScen(); } });
+    liveP.then(l => { LIVE = l; buildPrev(); qsLive(); if (PREV && S.scen === 'mai24' && S.tab === 'prev') { scenario('hoje'); markScen(); }
+      setInterval(() => { if (!LIVE_URL) { if (PREV) renderPrev(); return; } // de 15 em 15 min: busca dados novos (site) e refaz os rótulos de data
+        getLive().then(n => { if (n && n.obs && (!LIVE || n.updated > LIVE.updated)) { LIVE = n; buildPrev(); qsLive(); window.dispatchEvent(new CustomEvent('taq-live', { detail: n })); } else if (PREV) renderPrev(); }); }, 15 * 60 * 1000); });
     addrP.then(a => { ADDR = a; if (a) buildIndex(); else $('q').placeholder = 'Busca indisponível'; });
     $('loading').hidden = true; requestAnimationFrame(frame);
     const swap = (src, tex) => { const im = new Image(); im.onload = () => { tex.image = im; tex.needsUpdate = true; }; im.src = src; };

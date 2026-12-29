@@ -1,0 +1,37 @@
+# Baixa de hora em hora o nível do rio (ANA), a chuva prevista (MET Norway) e os cenários de vazão (GloFAS)
+# e publica o resultado em live.json no ramo "dados". O site lê esse arquivo; o ramo tem sempre um commit só,
+# para o repositório não crescer. Roda de graça nos servidores do GitHub (repositório público).
+name: Atualizar dados do rio
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - tools/atualiza_taquari.py
+      - .github/workflows/dados.yml
+permissions:
+  contents: write
+concurrency:
+  group: dados
+  cancel-in-progress: false
+jobs:
+  dados:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar medições e previsão
+        run: python3 -I tools/atualiza_taquari.py "$RUNNER_TEMP/dados/live.json" --sem-radar
+      - name: Publicar no ramo "dados"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dados"
+          git init -q -b dados
+          git config user.name "atualizador-de-dados"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live.json
+          git commit -q -m "Dados de $(TZ=America/Sao_Paulo date '+%d/%m/%Y %H:%M')"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dados
