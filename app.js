@@ -599,7 +599,7 @@ function renderPrev() {
   const toFlood = 19 - st.last, today = lt.toDateString() === new Date().toDateString();
   $('pv-hero').style.setProperty('--c', col);
   const up = pdate(LIVE.updated), ageH = (Date.now() - up) / 36e5, old = ageH > 6;
-  const oldTxt = old ? `<p style="margin:0 0 10px;padding:9px 12px;border-radius:10px;border:1px solid #e37400;background:rgba(227,116,0,.16)"><b>Dados desatualizados.</b> A última atualização foi em ${dm(up)} às ${hm(up)}, há ${ageH < 48 ? Math.round(ageH) + ' horas' : Math.round(ageH / 24) + ' dias'}. O nível e a previsão abaixo são daquela hora; os dias que já passaram aparecem apagados.</p>` : '';
+  const oldTxt = old ? `<p style="margin:0 0 10px;padding:9px 12px;border-radius:10px;border:1px solid #e37400;background:rgba(227,116,0,.16)"><b>Dados desatualizados.</b> A última atualização foi em ${dm(up)} às ${hm(up)}, há ${ageH < 48 ? Math.round(ageH) + ' horas' : Math.round(ageH / 24) + ' dias'}. O nível e a previsão abaixo são daquela hora; os dias que já passaram aparecem apagados. Recarregue a página para buscar os dados novos.</p>` : '';
   $('pv-hero').innerHTML = `${oldTxt}<small>${old ? 'Última medição na régua da ponte' : 'Agora, na régua da ponte'} · medido ${today ? 'hoje' : 'em ' + dm(lt)} às ${hm(lt)}</small>
    <div class="lvl">${nf(st.last, 2)} m</div><span class="pill" style="--c:${col}">${stx}</span><span class="tr">${trs}</span>
    <p>${toFlood > 0 ? `O rio está ${STATUS_TXT(st.last)}. Faltam <b>${nf(toFlood, 1)} m</b> para a cota de inundação (19 m).` : `<b>O rio está ${nf(-toFlood, 1)} m acima da cota de inundação.</b> Siga as orientações da Defesa Civil (199).`} Nos últimos 7 dias choveu, em média, ${nf(Q.r7, 0)} mm nos postos da bacia.</p>`;
@@ -904,7 +904,7 @@ const addrP = fetch('addr.json').then(r => r.ok ? r.json() : null).catch(() => n
 /* Dados do dia (nível medido, chuva prevista, cenários). No app do Claude vêm do live.json ao lado da página, trocado por uma tarefa agendada.
    No site (GitHub Pages) vêm do ramo "dados" do repositório, refeito de hora em hora por uma rotina gratuita do GitHub; vale o mais novo dos dois. */
 const LIVE_URL = window.TAQ_LIVE_URL || (() => { const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i), rp = location.pathname.split('/').filter(Boolean)[0]; return m && rp ? `https://raw.githubusercontent.com/${m[1]}/${rp}/dados/live.json` : null; })();
-const getLive = () => { const loc = () => fetch('live.json').then(r => r.ok ? r.json() : null).catch(() => null); if (!LIVE_URL) return loc();
+const getLive = () => { const loc = () => fetch('live.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null); if (!LIVE_URL) return loc();
   return Promise.all([fetch(LIVE_URL + '?t=' + Math.floor(Date.now() / 3e5), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null), loc()]).then(([a, b]) => !a || !a.obs ? b : !b || !b.updated || a.updated >= b.updated ? a : b); };
 const liveP = window.TAQ_LIVEP = getLive();
 Promise.all([loadJSON('params.json'), loadJSON('basin_meta.json'), loadJSON('cities.json'), loadJSON('rivers.json'), loadJSON('city_meta.json'),
@@ -919,7 +919,7 @@ Promise.all([loadJSON('params.json'), loadJSON('basin_meta.json'), loadJSON('cit
     if (saved && saved.sched) { try { saved.sched.forEach((a, u) => a.forEach((v, t) => S.sched[u][t] = v)); S.theta = saved.theta; S.scen = saved.scen || ''; S.h0 = saved.h0 ?? null; syncSoil(); recompute(); markScen(); setT(saved.t || 0); setTab(saved.tab && TABS.includes(saved.tab) ? saved.tab : 'prev'); } catch (e) { setTab('prev'); } }
     else setTab('prev');
     liveP.then(l => { LIVE = l; buildPrev(); qsLive(); if (PREV && S.scen === 'mai24' && S.tab === 'prev') { scenario('hoje'); markScen(); }
-      setInterval(() => { if (!LIVE_URL) { if (PREV) renderPrev(); return; } // de 15 em 15 min: busca dados novos (site) e refaz os rótulos de data
+      setInterval(() => { // de 15 em 15 min: busca dados novos e refaz os rótulos de data
         getLive().then(n => { if (n && n.obs && (!LIVE || n.updated > LIVE.updated)) { LIVE = n; buildPrev(); qsLive(); window.dispatchEvent(new CustomEvent('taq-live', { detail: n })); } else if (PREV) renderPrev(); }); }, 15 * 60 * 1000); });
     addrP.then(a => { ADDR = a; if (a) buildIndex(); else $('q').placeholder = 'Busca indisponível'; });
     $('loading').hidden = true; requestAnimationFrame(frame);
