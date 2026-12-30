@@ -1876,6 +1876,9 @@ function flyTo(x, z, dist = 420, tilt) { animTo({ tx: x, tz: z, dist, tilt: tilt
 let fly = null; // (mantido por compatibilidade)
 function nearestAddr(x, z) { if (!SEARCH) return null; let best = null, bd = 60 * 60; for (const a of SEARCH.addr) for (const p of a.p) { const d = (p[1] - x) ** 2 + (p[2] - z) ** 2; if (d < bd) { bd = d; best = `${a.s}, ${p[0]}`; } } return best; }
 function nearestBairro(x, z) { if (!SEARCH) return null; let best = null, bd = 1e12; for (const b of SEARCH.bairros) { const d = (b.x - x) ** 2 + (b.z - z) ** 2; if (d < bd) { bd = d; best = b.n; } } return best; }
+// cotas publicadas (Defesa Civil de Lajeado, via Grupo A Hora, 29/06/2025): [rua, cota em m, x, z do ponto baixo]. A grade de cotas usa esses valores menos 0,2 m.
+const COTAS = [["Avenida Décio Martins Costa", 19.0, -13, -278], ["Rua Alberto Torres", 19.5, -15, -494], ["Rua Coronel João Batista de Mello", 19.5, -23, -306], ["Rua João Pessoa", 19.5, -41, -389], ["Rua Coronel Júlio May", 19.5, -739, 78], ["Rua Santos Filho", 19.5, -813, -120], ["Rua Arnoldo Uhry", 19.5, -2105, -75], ["Rua Pedro Petry", 19.5, 72, -4547], ["Rua Carlos Spohr Filho", 19.7, -956, 174], ["Rua Coronel Francisco Oscar Karnal", 20.0, -650, 24], ["Avenida Beira Rio", 20.3, -954, 679]];
+function cotaPub(x, z) { let b = null, bd = 60 * 60; for (const c of COTAS) { const d = (c[2] - x) ** 2 + (c[3] - z) ** 2; if (d < bd) { bd = d; b = c; } } return b; }
 function floodBlock(x, z) {
   const thr = thrAt(x, z), el = hAt(x, z); const P = PREVLV();
   if (!inDomain(x, z)) return '';
@@ -1886,8 +1889,9 @@ function floodBlock(x, z) {
     h += `<div class="fl ${cls}"><b>${level >= reach ? 'Com água neste nível' : 'Seco neste nível'}</b><br>A água do Taquari chega aqui quando o rio passa de <b>${nf(reach, 1)} m</b>${level >= reach ? ` · profundidade estimada ${nf(Math.max(.1, level - relAt(x, z)), 1)} m` : ` · faltam ${nf(reach - level, 1)} m`}.</div>`; }
   if (P && reach != null) { const cells = [['Agora', P.st.last], ['Em 3 dias', P.days[3].p50], ['Em 6 dias', P.days[6].p50]];
     h += `<div class="fdays">${cells.map(([n, v]) => `<div class="${v >= reach ? 'wet' : 'dry'}">${n}<b>${v >= reach ? 'com água' : 'seco'}</b>rio ${nf(v, 1)} m</div>`).join('')}</div>`; }
+  const cp = cotaPub(x, z); if (cp) h += `<div class="prec"><b>Cota publicada: ${cp[0]} começa a alagar com ${nf(cp[1], 1)} m</b> (Grupo A Hora, jun/2025). O app avisa 0,2 m antes, por segurança.</div>`;
   const bai = (nearestBairro(x, z) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), hiU = /planalto|campestre|igrejinha|imigrante|conventos/.test(bai);
-  h += inLajeado(x, z) && HTHR ? `<div class="prec${hiU ? ' warn' : ''}"><b>Estimativa: pode errar 1 m ou mais em algumas ruas</b> · Fonte: mapas de alerta de Lajeado (IPH/UFRGS e Univates, 2025), que o SGB trata como estimativa preliminar. Em caso de risco, vale a orientação da Defesa Civil (199).${hiU ? ' <b>Neste bairro a própria fonte avisa que a incerteza é maior.</b>' : ''}</div>`
+  h += inLajeado(x, z) && HTHR ? `<div class="prec${hiU ? ' warn' : ''}"><b>Estimativa: pode errar 1 m ou mais em algumas ruas</b> · Fonte: mapas de alerta de Lajeado (IPH/UFRGS e Univates, 2025), que o SGB trata como estimativa preliminar, ajustados em algumas ruas pelas cotas publicadas. Em caso de risco, vale a orientação da Defesa Civil (199).${hiU ? ' <b>Neste bairro a própria fonte avisa que a incerteza é maior.</b>' : ''}</div>`
     : `<div class="prec warn"><b>Estimativa aproximada: erro típico de ±2,5 m</b> · Fora de Lajeado o app ainda não usa um mapa de inundação do município; a cota vem do relevo de satélite (ANADEM) corrigido. Confira com a Defesa Civil do município.</div>`;
   return h;
 }
