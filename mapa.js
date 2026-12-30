@@ -1887,8 +1887,8 @@ function floodBlock(x, z) {
   if (P && reach != null) { const cells = [['Agora', P.st.last], ['Em 3 dias', P.days[3].p50], ['Em 6 dias', P.days[6].p50]];
     h += `<div class="fdays">${cells.map(([n, v]) => `<div class="${v >= reach ? 'wet' : 'dry'}">${n}<b>${v >= reach ? 'com água' : 'seco'}</b>rio ${nf(v, 1)} m</div>`).join('')}</div>`; }
   const bai = (nearestBairro(x, z) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), hiU = /planalto|campestre|igrejinha|imigrante|conventos/.test(bai);
-  h += inLajeado(x, z) && HTHR ? `<div class="prec${hiU ? ' warn' : ''}"><b>Fonte: mapa oficial de alerta de Lajeado</b> (IPH/UFRGS e Univates, 2025, modelo HEC-RAS sobre aerofotogrametria). O app reproduz esse mapa com diferença típica de 0,1 a 0,3 m.${hiU ? ' <b>Neste bairro o próprio mapa oficial avisa que a incerteza é maior.</b>' : ''}</div>`
-    : `<div class="prec warn"><b>Estimativa aproximada: erro típico de ±2,5 m</b> · Fora de Lajeado não há mapa oficial; a cota vem do relevo de satélite (ANADEM) corrigido. Confira com a Defesa Civil do município.</div>`;
+  h += inLajeado(x, z) && HTHR ? `<div class="prec${hiU ? ' warn' : ''}"><b>Estimativa: pode errar 1 m ou mais em algumas ruas</b> · Fonte: mapas de alerta de Lajeado (IPH/UFRGS e Univates, 2025), que o SGB trata como estimativa preliminar. Em caso de risco, vale a orientação da Defesa Civil (199).${hiU ? ' <b>Neste bairro a própria fonte avisa que a incerteza é maior.</b>' : ''}</div>`
+    : `<div class="prec warn"><b>Estimativa aproximada: erro típico de ±2,5 m</b> · Fora de Lajeado o app ainda não usa um mapa de inundação do município; a cota vem do relevo de satélite (ANADEM) corrigido. Confira com a Defesa Civil do município.</div>`;
   return h;
 }
 function card(html) { const c = $('mcard'); c.innerHTML = `<button class="x" aria-label="Fechar">✕</button>` + html; c.hidden = false; $('mroute').hidden = true; c.querySelector('.x').onclick = closeCard; c.scrollTop = 0; }
